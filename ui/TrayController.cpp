@@ -6,21 +6,33 @@
 #include <QMessageBox>
 #include "../hook/SelectionMonitor.h"
 
+#include "TestWindow.h"
+#include "FloatingButton.h"
+#include "TranslationPopup.h"
+#include "SettingsDialog.h"
 
 
-TrayController::TrayController(QObject *parent)
-{
+
+TrayController::TrayController(QObject* parent) : QObject(parent) {
     createTrayIcon();
+
+    m_floatingButton = new FloatingButton();
+    m_popup = new TranslationPopup();
+
+    connect(m_floatingButton, &QPushButton::clicked, this, &TrayController::onBubbleClicked);
 
     m_selectionMonitor = new SelectionMonitor(this);
     m_selectionMonitor->setEnabled(ConfigManager::instance().config().enableCapture);
     connect(m_selectionMonitor, &SelectionMonitor::textSelected,
             this, &TrayController::onTextSelected);
+    connect(m_selectionMonitor, &SelectionMonitor::globalMousePressed,
+            this, &TrayController::onGlobalMousePressed);
     m_selectionMonitor->start();
 }
 
-TrayController::~TrayController()
-{
+TrayController::~TrayController() {
+    delete m_floatingButton;
+    delete m_popup;
     delete m_testWindow;
 }
 
@@ -48,20 +60,46 @@ void TrayController::onToggleCapture(bool checked)
     m_trayIcon->setToolTip(checked ? "AI 划词翻译 (监听中)" : "AI 划词翻译 (已暂停)");
 }
 
-void TrayController::onOpenSettings()
-{
-    ;
+void TrayController::onOpenSettings() {
+    SettingsDialog dlg;
+    dlg.exec();
 }
 
 void TrayController::onTextSelected(const QString& text, const QPoint& cursorPos) {
-    Q_UNUSED(cursorPos); // 第四阶段会用它来精确定位悬浮气泡位置
-    onOpenTestWindow();
-    m_testWindow->translateExternalText(text);
+    m_pendingText = text;
+    m_pendingPos = cursorPos;
+
+    if (ConfigManager::instance().config().showBubbleFirst) {
+        m_floatingButton->showNear(cursorPos);
+    } else {
+        m_floatingButton->hide();
+        m_popup->translateAndShow(text, cursorPos);
+    }
+}
+
+void TrayController::onBubbleClicked() {
+    m_floatingButton->hide();
+    if (!m_pendingText.isEmpty()) {
+        m_popup->translateAndShow(m_pendingText, m_pendingPos);
+    }
+}
+
+void TrayController::onGlobalMousePressed(const QPoint& globalPos) {
+    // 如果点击不在小气泡内，隐藏小气泡
+    if (m_floatingButton->isVisible() && !m_floatingButton->geometry().contains(globalPos)) {
+        m_floatingButton->hide();
+    }
+    // 如果弹窗可见且未被固定，且点击不在弹窗内，隐藏弹窗
+    if (m_popup->isVisible() && !m_popup->isPinned() && !m_popup->geometry().contains(globalPos)) {
+        m_popup->hide();
+    }
 }
 
 void TrayController::onExit()
 {
     m_trayIcon->hide();
+    m_floatingButton->hide();
+    m_popup->hide();
     QApplication::quit();
 }
 

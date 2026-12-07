@@ -11,6 +11,8 @@ struct AppConfig{
 
     //是否开启划词监听
     bool enableCapture = true;
+    // true: 先显示小气泡; false: 划词直接弹窗翻译
+    bool showBubbleFirst = true;
 };
 
 

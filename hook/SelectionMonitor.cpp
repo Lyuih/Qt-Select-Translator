@@ -26,6 +26,11 @@ LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
 
         // 忽略由其他程序模拟注入的鼠标事件
         if ((mouseInfo->flags & LLMHF_INJECTED) == 0) {
+            if (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN) {
+                QMetaObject::invokeMethod(g_monitorInstance,
+                                          "onGlobalMouseDown",
+                                          Qt::QueuedConnection);
+            }
             if (wParam == WM_LBUTTONDOWN) {
                 g_isLeftDown = true;
                 g_downPos = mouseInfo->pt;
@@ -303,4 +308,8 @@ void SelectionMonitor::restoreClipboard() {
     // setMimeData 会接管 restored 的内存所有权
     clipboard->setMimeData(restored);
     m_backup = ClipboardBackup{};
+}
+
+void SelectionMonitor::onGlobalMouseDown() {
+    emit globalMousePressed(QCursor::pos());
 }

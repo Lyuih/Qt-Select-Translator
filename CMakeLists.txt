@@ -22,6 +22,9 @@ qt_add_executable(translate
     network/TranslatorService.h
     ui/TestWindow.cpp ui/TestWindow.h
     hook/SelectionMonitor.cpp hook/SelectionMonitor.h
+    ui/FloatingButton.cpp ui/FloatingButton.h
+    ui/TranslationPopup.cpp ui/TranslationPopup.h
+    ui/SettingsDialog.cpp ui/SettingsDialog.h
 )
 
 target_link_libraries(translate

@@ -1,0 +1,22 @@
+#pragma once
+
+#include <QDialog>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QCheckBox>
+
+class SettingsDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit SettingsDialog(QWidget* parent = nullptr);
+
+private slots:
+    void onSaveClicked();
+
+private:
+    QLineEdit* m_apiUrlEdit = nullptr;
+    QLineEdit* m_apiKeyEdit = nullptr;
+    QLineEdit* m_modelEdit = nullptr;
+    QSpinBox* m_timeoutSpin = nullptr;
+    QCheckBox* m_bubbleFirstCheck = nullptr;
+};

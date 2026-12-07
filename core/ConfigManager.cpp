@@ -18,10 +18,12 @@ void ConfigManager::load()
     m_config.apiKey = settings.value("apikey",m_config.apiKey).toString();
     m_config.model = settings.value("model",m_config.model).toString();
     m_config.timeoutMs = settings.value("timeoutMs",m_config.timeoutMs).toInt();
+
     settings.endGroup();
 
     settings.beginGroup("General");
     m_config.enableCapture = settings.value("enableCapture",m_config.enableCapture).toBool();
+    m_config.showBubbleFirst = settings.value("showBubbleFirst", m_config.showBubbleFirst).toBool();
     settings.endGroup();
 
     //首次运行没有配置文件，自动生成一份默认
@@ -41,10 +43,12 @@ void ConfigManager::save()
     settings.setValue("apiKey", m_config.apiKey);
     settings.setValue("model", m_config.model);
     settings.setValue("timeoutMs", m_config.timeoutMs);
+
     settings.endGroup();
 
     settings.beginGroup("General");
     settings.setValue("enableCapture", m_config.enableCapture);
+    settings.setValue("showBubbleFirst", m_config.showBubbleFirst);
     settings.endGroup();
 
     settings.sync();

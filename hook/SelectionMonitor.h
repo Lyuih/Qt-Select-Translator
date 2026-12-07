@@ -36,12 +36,13 @@ public:
 signals:
     // 成功捕获到选中文本时发出（携带文本内容和当前鼠标逻辑坐标）
     void textSelected(const QString& text, const QPoint& cursorPos);
-
+    void globalMousePressed(const QPoint& globalPos);
 private slots:
     // 由底层 Hook 异步调用的槽函数
     Q_INVOKABLE void onPotentialSelection();
     void onDelayCopyTimeout();
     void onReadClipboardTimeout();
+    Q_INVOKABLE void onGlobalMouseDown();
 
 private:
     bool isForegroundWindowAllowed() const;
