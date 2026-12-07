@@ -1,0 +1,10 @@
+# CMake 构建目录
+/build/
+/cmake-build-*/
+
+# Qt Creator 本机设置
+/.qtcreator/
+CMakeLists.txt.user*
+
+
+config.ini

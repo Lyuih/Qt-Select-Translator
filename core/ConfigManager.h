@@ -1,0 +1,33 @@
+#pragma once
+#include <QObject>
+#include <QString>
+
+struct AppConfig{
+    //AI 接口配置,兼容OpenAI
+    QString apiBaseUrl = "https://api.deepseek.com/v1/chat/completions";
+    QString apiKey = "";
+    QString model = "deepseek-chat";
+    int timeoutMs = 15000;
+
+    //是否开启划词监听
+    bool enableCapture = true;
+};
+
+
+class ConfigManager : public QObject{
+    Q_OBJECT
+public:
+    static ConfigManager& instance();
+    void load();
+    void save();
+    const AppConfig& config() const {return m_config;}
+    void setConfig(const AppConfig& cfg);
+private:
+    explicit ConfigManager(QObject* parent = nullptr);
+    ~ConfigManager() override  = default;
+    ConfigManager(const ConfigManager&) = delete;
+    ConfigManager& operator=(const ConfigManager&) = delete;
+
+    QString configFilePath() const;
+    AppConfig m_config;
+};
