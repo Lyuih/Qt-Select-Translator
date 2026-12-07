@@ -54,5 +54,6 @@ target_link_libraries(translate PRIVATE
 )
 
 if(WIN32)
+    set_target_properties(translate PROPERTIES WIN32_EXECUTABLE TRUE)
     target_link_libraries(translate PRIVATE user32)
 endif()

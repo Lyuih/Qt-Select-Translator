@@ -23,10 +23,10 @@ TranslatorService::~TranslatorService()
     cancel();
 }
 
-void TranslatorService::translate(const QString &text)
+void TranslatorService::translate(const QString &text,bool bypassCache)
 {
-    const QString trimed = text.trimmed();
-    if(trimed.isEmpty()){
+    const QString trimmed = text.trimmed();
+    if(trimmed.isEmpty()){
         emit translationError("选中的文本为空");
         return;
     }
@@ -36,9 +36,22 @@ void TranslatorService::translate(const QString &text)
         emit translationError("请先在config.ini中配置有效的apikey");
         return;
     }
+    const QString cacheKey = cfg.model + "|" + trimmed;
+    if (!bypassCache && m_cache.contains(cacheKey)) {
+        const QString cachedResult = *m_cache.object(cacheKey);
+        cancel();
+        // 异步触发信号，保持与真实网络请求一致的时序
+        QTimer::singleShot(0, this, [this, cachedResult]() {
+            emit translationStarted();
+            emit translationDelta(cachedResult);
+            emit translationFinished(cachedResult);
+        });
+        return;
+    }
     //取消上一次的请求，如果没结束的话
     cancel();
     m_isCanceling = false;
+    m_currentCacheKey = cacheKey;
     //构造OpenAI格式请求体
     QJsonObject sysMsg;
     sysMsg["role"] = "system";
@@ -46,7 +59,7 @@ void TranslatorService::translate(const QString &text)
 
     QJsonObject userMsg;
     userMsg["role"] = "user";
-    userMsg["content"] = trimed;
+    userMsg["content"] = trimmed;
 
     QJsonArray messages;
     messages.append(sysMsg);
@@ -150,6 +163,9 @@ void TranslatorService::onReplyFinished()
     }
 
     reply->deleteLater();
+    if (!m_accumulatedText.trimmed().isEmpty() && !m_currentCacheKey.isEmpty()) {
+        m_cache.insert(m_currentCacheKey, new QString(m_accumulatedText));
+    }
     emit translationFinished(m_accumulatedText);
 
 }

@@ -45,11 +45,19 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     m_bubbleFirstCheck = new QCheckBox("划词后先显示“译”字小气泡（取消勾选则直接弹窗翻译）", this);
     m_bubbleFirstCheck->setChecked(cfg.showBubbleFirst);
 
+    m_blacklistEdit = new QLineEdit(cfg.processBlacklist.join(", "), this);
+    m_blacklistEdit->setPlaceholderText("进程名用英文逗号分隔，如: photoshop.exe, cs2.exe");
+
+    m_autoStartCheck = new QCheckBox("开机自动启动", this);
+    m_autoStartCheck->setChecked(ConfigManager::instance().isAutoStartEnabled());
+
     formLayout->addRow("API 接口地址:", m_apiUrlEdit);
     formLayout->addRow("API Key:", keyLayout);
     formLayout->addRow("模型名称:", m_modelEdit);
     formLayout->addRow("请求超时:", m_timeoutSpin);
     formLayout->addRow("触发方式:", m_bubbleFirstCheck);
+    formLayout->addRow("忽略进程:", m_blacklistEdit);
+    formLayout->addRow("系统集成:", m_autoStartCheck);
 
     auto* btnBox = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
     btnBox->button(QDialogButtonBox::Save)->setText("保存");
@@ -69,7 +77,12 @@ void SettingsDialog::onSaveClicked() {
     cfg.model           = m_modelEdit->text().trimmed();
     cfg.timeoutMs       = m_timeoutSpin->value() * 1000;
     cfg.showBubbleFirst = m_bubbleFirstCheck->isChecked();
+    for (const QString& item : m_blacklistEdit->text().split(',', Qt::SkipEmptyParts)) {
+        QString clean = item.trimmed().toLower();
+        if (!clean.isEmpty()) cfg.processBlacklist.append(clean);
+    }
 
     ConfigManager::instance().setConfig(cfg);
+    ConfigManager::instance().setAutoStartEnabled(m_autoStartCheck->isChecked());
     accept();
 }

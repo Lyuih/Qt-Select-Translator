@@ -6,6 +6,8 @@
 #include <QMetaObject>
 #include <QDebug>
 #include <QtMath>
+#include <QFileInfo>
+#include "../core/ConfigManager.h"
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -176,6 +178,22 @@ bool SelectionMonitor::isForegroundWindowAllowed() const {
             cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") {
             return false;
         }
+    }
+
+    // 3. 排除黑名单进程（如游戏、绘图软件）
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, fgPid);
+    if (hProc) {
+        WCHAR exePath[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(hProc, 0, exePath, &size)) {
+            const QString procName = QFileInfo(QString::fromWCharArray(exePath)).fileName().toLower();
+            const QStringList& blacklist = ConfigManager::instance().config().processBlacklist;
+            if (blacklist.contains(procName)) {
+                CloseHandle(hProc);
+                return false;
+            }
+        }
+        CloseHandle(hProc);
     }
 #endif
     return true;

@@ -128,7 +128,7 @@ void TrayController::createTrayIcon()
     m_toggleAction->setChecked(isActive);
 
     connect(m_toggleAction,&QAction::triggered,this,&TrayController::onToggleCapture);
-    QAction* settingsAction = new QAction("设置（待实现）",m_menu);
+    QAction* settingsAction = new QAction("设置",m_menu);
     connect(settingsAction,&QAction::triggered,this,&TrayController::onOpenSettings);
 
     QAction* exitAction = new QAction("退出",m_menu);
@@ -158,4 +158,11 @@ QIcon TrayController::generateAppIcon(bool active)
     painter.drawText(pixmap.rect(), Qt::AlignCenter, "译");
 
     return QIcon(pixmap);
+}
+
+void TrayController::wakeUp() {
+    if (m_trayIcon) {
+        m_trayIcon->showMessage("AI 划词翻译", "程序已经在后台运行啦，无需重复启动。",
+                                QSystemTrayIcon::Information, 2000);
+    }
 }

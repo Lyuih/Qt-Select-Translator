@@ -19,4 +19,7 @@ private:
     QLineEdit* m_modelEdit = nullptr;
     QSpinBox* m_timeoutSpin = nullptr;
     QCheckBox* m_bubbleFirstCheck = nullptr;
+    QLineEdit* m_blacklistEdit = nullptr;
+    QCheckBox* m_autoStartCheck = nullptr;
+
 };

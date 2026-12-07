@@ -13,6 +13,8 @@ struct AppConfig{
     bool enableCapture = true;
     // true: 先显示小气泡; false: 划词直接弹窗翻译
     bool showBubbleFirst = true;
+    //进程黑名单
+    QStringList processBlacklist = {"photoshop.exe", "cs2.exe", "valorant.exe", "league of legends.exe"};
 };
 
 
@@ -24,6 +26,8 @@ public:
     void save();
     const AppConfig& config() const {return m_config;}
     void setConfig(const AppConfig& cfg);
+    bool isAutoStartEnabled() const;
+    void setAutoStartEnabled(bool enabled);
 private:
     explicit ConfigManager(QObject* parent = nullptr);
     ~ConfigManager() override  = default;

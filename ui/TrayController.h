@@ -19,6 +19,9 @@ public:
 
     void show();
 
+public slots:
+    void wakeUp();
+
 private slots:
     void onToggleCapture(bool checked);
     void onOpenSettings();
@@ -27,6 +30,8 @@ private slots:
     void onBubbleClicked();
     void onGlobalMousePressed(const QPoint& globalPos);
     void onExit();
+
+
 
 private:
     void createTrayIcon();

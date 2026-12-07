@@ -208,7 +208,7 @@ void TranslationPopup::onCopyClicked() {
 
 void TranslationPopup::onRetryClicked() {
     if (!m_currentSourceText.isEmpty()) {
-        m_translator->translate(m_currentSourceText);
+        m_translator->translate(m_currentSourceText, true);
     }
 }
 

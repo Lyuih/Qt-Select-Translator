@@ -2,6 +2,7 @@
 #include <QSettings>
 #include <QDebug>
 #include <QCoreApplication>
+#include <QDir>
 
 ConfigManager &ConfigManager::instance()
 {
@@ -24,6 +25,16 @@ void ConfigManager::load()
     settings.beginGroup("General");
     m_config.enableCapture = settings.value("enableCapture",m_config.enableCapture).toBool();
     m_config.showBubbleFirst = settings.value("showBubbleFirst", m_config.showBubbleFirst).toBool();
+
+    if (settings.contains("processBlacklist")) {
+        QString raw = settings.value("processBlacklist").toString();
+        m_config.processBlacklist.clear();
+        for (const QString& item : raw.split(',', Qt::SkipEmptyParts)) {
+            QString trimmedItem = item.trimmed().toLower();
+            if (!trimmedItem.isEmpty()) m_config.processBlacklist.append(trimmedItem);
+        }
+    }
+
     settings.endGroup();
 
     //首次运行没有配置文件，自动生成一份默认
@@ -49,6 +60,7 @@ void ConfigManager::save()
     settings.beginGroup("General");
     settings.setValue("enableCapture", m_config.enableCapture);
     settings.setValue("showBubbleFirst", m_config.showBubbleFirst);
+    settings.setValue("processBlacklist", m_config.processBlacklist.join(", "));
     settings.endGroup();
 
     settings.sync();
@@ -70,4 +82,27 @@ QString ConfigManager::configFilePath() const
     return QCoreApplication::applicationDirPath()+"/config.ini";
 }
 
+bool ConfigManager::isAutoStartEnabled() const {
+#ifdef Q_OS_WIN
+    QSettings reg("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                  QSettings::NativeFormat);
+    return reg.contains("AiTranslator");
+#else
+    return false;
+#endif
+}
 
+void ConfigManager::setAutoStartEnabled(bool enabled) {
+#ifdef Q_OS_WIN
+    QSettings reg("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                  QSettings::NativeFormat);
+    if (enabled) {
+        QString exePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+        reg.setValue("AiTranslator", "\"" + exePath + "\"");
+    } else {
+        reg.remove("AiTranslator");
+    }
+#else
+    Q_UNUSED(enabled);
+#endif
+}

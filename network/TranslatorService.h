@@ -5,6 +5,7 @@
 #include <QNetworkReply>
 #include <QTimer>
 #include <QByteArray>
+#include <QCache>
 
 class TranslatorService : public QObject{
     Q_OBJECT
@@ -13,7 +14,7 @@ public:
     ~TranslatorService() override;
 
     //发起翻译
-    void translate(const QString& text);
+    void translate(const QString& text, bool bypassCache = false);
     //取消当前正在进行的请求
     void cancel();
     bool isTranslating()const;
@@ -37,4 +38,7 @@ private:
     QByteArray m_sseBuffer; //SSE 行缓冲
     QString m_accumulatedText; //积累的完整译文
     bool m_isCanceling = false;
+
+    QCache<QString, QString> m_cache;
+    QString m_currentCacheKey;
 };
