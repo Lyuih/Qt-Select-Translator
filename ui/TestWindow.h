@@ -16,6 +16,8 @@ public:
     explicit TestWindow(QWidget* parent = nullptr);
     ~TestWindow() override = default;
 
+    void translateExternalText(const QString& text);
+
 private slots:
     void onTranslateClicked();
     void onCancelClicked();

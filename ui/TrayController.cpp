@@ -4,12 +4,19 @@
 
 #include <QPainter>
 #include <QMessageBox>
+#include "../hook/SelectionMonitor.h"
 
 
 
 TrayController::TrayController(QObject *parent)
 {
     createTrayIcon();
+
+    m_selectionMonitor = new SelectionMonitor(this);
+    m_selectionMonitor->setEnabled(ConfigManager::instance().config().enableCapture);
+    connect(m_selectionMonitor, &SelectionMonitor::textSelected,
+            this, &TrayController::onTextSelected);
+    m_selectionMonitor->start();
 }
 
 TrayController::~TrayController()
@@ -30,6 +37,9 @@ void TrayController::show()
 
 void TrayController::onToggleCapture(bool checked)
 {
+    if (m_selectionMonitor) {
+        m_selectionMonitor->setEnabled(checked);
+    }
     AppConfig cfg = ConfigManager::instance().config();
     cfg.enableCapture = checked;
     ConfigManager::instance().setConfig(cfg);
@@ -43,7 +53,11 @@ void TrayController::onOpenSettings()
     ;
 }
 
-
+void TrayController::onTextSelected(const QString& text, const QPoint& cursorPos) {
+    Q_UNUSED(cursorPos); // 第四阶段会用它来精确定位悬浮气泡位置
+    onOpenTestWindow();
+    m_testWindow->translateExternalText(text);
+}
 
 void TrayController::onExit()
 {

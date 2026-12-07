@@ -5,7 +5,9 @@
 #include <QAction>
 #include "TestWindow.h"
 
+
 class TestWindow;
+class SelectionMonitor;
 
 class TrayController :public QObject{
     Q_OBJECT
@@ -18,6 +20,7 @@ private slots:
     void onOpenSettings();
     void onExit();
     void onOpenTestWindow();
+    void onTextSelected(const QString& text, const QPoint& cursorPos);
 private:
     void createTrayIcon();
     QIcon generateAppIcon(bool active);
@@ -26,4 +29,6 @@ private:
     QMenu* m_menu = nullptr;
     QAction* m_toggleAction = nullptr;
     TestWindow* m_testWindow = nullptr;
+
+    SelectionMonitor* m_selectionMonitor = nullptr;
 };

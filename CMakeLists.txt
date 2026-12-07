@@ -21,6 +21,7 @@ qt_add_executable(translate
     network/TranslatorService.cpp
     network/TranslatorService.h
     ui/TestWindow.cpp ui/TestWindow.h
+    hook/SelectionMonitor.cpp hook/SelectionMonitor.h
 )
 
 target_link_libraries(translate
@@ -48,3 +49,7 @@ target_link_libraries(translate PRIVATE
     Qt6::Network
     Qt6::Widgets
 )
+
+if(WIN32)
+    target_link_libraries(translate PRIVATE user32)
+endif()

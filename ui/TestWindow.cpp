@@ -79,3 +79,8 @@ void TestWindow::onCancelClicked() {
     m_cancelBtn->setEnabled(false);
     m_statusLabel->setText("已手动取消");
 }
+
+void TestWindow::translateExternalText(const QString& text) {
+    m_inputEdit->setPlainText(text);
+    onTranslateClicked();
+}
