@@ -6,6 +6,7 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QDebug>
+#include <QIcon>
 
 #include "core/ConfigManager.h"
 #include "ui/TrayController.h"
@@ -15,6 +16,7 @@ int main(int argc, char *argv[])
     QApplication a(argc, argv);
     a.setQuitOnLastWindowClosed(false);
     a.setApplicationName("AiTranslator");
+    a.setWindowIcon(QIcon(QStringLiteral(":/assets/aitranslator.ico")));
 
     // 1. 单实例检查
     const QString serverName = "AiTranslator_SingleInstance_IPC";

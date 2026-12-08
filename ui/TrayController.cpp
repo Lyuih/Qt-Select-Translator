@@ -135,8 +135,8 @@ void TrayController::createTrayIcon()
     connect(exitAction,&QAction::triggered,this,&TrayController::onExit);
     m_menu->addAction(m_toggleAction);
     m_menu->addAction(settingsAction);
-    QAction* testAction = m_menu->addAction("打开翻译测试窗口");
-    connect(testAction, &QAction::triggered, this, &TrayController::onOpenTestWindow);
+    // QAction* testAction = m_menu->addAction("打开翻译测试窗口");
+    // connect(testAction, &QAction::triggered, this, &TrayController::onOpenTestWindow);
     m_menu->addSeparator();
     m_menu->addAction(exitAction);
     m_trayIcon->setContextMenu(m_menu);
@@ -144,20 +144,7 @@ void TrayController::createTrayIcon()
 
 QIcon TrayController::generateAppIcon(bool active)
 {
-    QPixmap pixmap(64,64);
-    pixmap.fill(Qt::transparent);
-
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-
-    painter.setPen(Qt::white);
-    QFont font = painter.font();
-    font.setPixelSize(34);
-    font.setBold(true);
-    painter.setFont(font);
-    painter.drawText(pixmap.rect(), Qt::AlignCenter, "译");
-
-    return QIcon(pixmap);
+    return QIcon(QStringLiteral(":/assets/aitranslator.ico"));
 }
 
 void TrayController::wakeUp() {

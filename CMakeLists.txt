@@ -11,9 +11,6 @@ qt_standard_project_setup()
 qt_add_executable(translate
     WIN32 MACOSX_BUNDLE
     main.cpp
-    widget.cpp
-    widget.h
-    widget.ui
     core/ConfigManager.h
     core/ConfigManager.cpp
     ui/TrayController.cpp
@@ -25,6 +22,11 @@ qt_add_executable(translate
     ui/FloatingButton.cpp ui/FloatingButton.h
     ui/TranslationPopup.cpp ui/TranslationPopup.h
     ui/SettingsDialog.cpp ui/SettingsDialog.h
+)
+
+qt_add_resources(translate "tray_icons"
+    PREFIX "/"
+    FILES assets/aitranslator.ico
 )
 
 target_link_libraries(translate
