@@ -1,4 +1,3 @@
-// #include "widget.h"
 #include <QSystemTrayIcon>
 #include <QApplication>
 #include <QMessageBox>
@@ -36,8 +35,6 @@ int main(int argc, char *argv[])
     }
 
     ConfigManager::instance();
-    // Widget w;
-    // w.show();
     TrayController tray;
     tray.show();
 
