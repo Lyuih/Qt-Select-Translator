@@ -13,6 +13,7 @@ qt_add_executable(translate
     main.cpp
     core/ConfigManager.h
     core/ConfigManager.cpp
+    core/TranslationResult.h
     ui/TrayController.cpp
     ui/TrayController.h
     network/TranslatorService.cpp

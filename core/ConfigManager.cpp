@@ -16,7 +16,7 @@ void ConfigManager::load()
     QSettings settings(configFilePath(),QSettings::IniFormat);
     settings.beginGroup("AI");
     m_config.apiBaseUrl = settings.value("apiBaseUrl",m_config.apiBaseUrl).toString();
-    m_config.apiKey = settings.value("apikey",m_config.apiKey).toString();
+    m_config.apiKey = settings.value("apiKey", m_config.apiKey).toString();
     m_config.model = settings.value("model",m_config.model).toString();
     m_config.timeoutMs = settings.value("timeoutMs",m_config.timeoutMs).toInt();
 
@@ -72,7 +72,7 @@ void ConfigManager::setConfig(const AppConfig &cfg)
     save();
 }
 
-ConfigManager::ConfigManager(QObject *parent)
+ConfigManager::ConfigManager(QObject *parent) : QObject(parent)
 {
     load();
 }

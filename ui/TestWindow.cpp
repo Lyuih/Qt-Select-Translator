@@ -57,7 +57,7 @@ TestWindow::TestWindow(QWidget* parent) : QWidget(parent) {
         m_outputEdit->setTextCursor(cursor);
     });
 
-    connect(m_translator, &TranslatorService::translationFinished, this, [this](const QString&) {
+    connect(m_translator, &TranslatorService::translationFinished, this, [this](const TranslationResult&) {
         m_cancelBtn->setEnabled(false);
         double secs = m_timer.elapsed() / 1000.0;
         m_statusLabel->setText(QString("完成 (耗时 %1s)").arg(secs, 0, 'f', 2));

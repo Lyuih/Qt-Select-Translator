@@ -14,18 +14,19 @@ FloatingButton::FloatingButton(QWidget* parent) : QPushButton("译", parent) {
 
     setStyleSheet(R"(
         QPushButton {
-            background-color: #1677FF;
+            background-color: #2563EB;
             color: #FFFFFF;
             border: 2px solid #FFFFFF;
-            border-radius: 8px;
-            font-size: 15px;
-            font-weight: bold;
+            border-radius: 9px;
+            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-size: 14px;
+            font-weight: 600;
         }
         QPushButton:hover {
-            background-color: #4096FF;
+            background-color: #3B82F6;
         }
         QPushButton:pressed {
-            background-color: #0958D9;
+            background-color: #1D4ED8;
         }
     )");
 

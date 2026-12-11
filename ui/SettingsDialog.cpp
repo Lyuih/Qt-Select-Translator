@@ -77,6 +77,7 @@ void SettingsDialog::onSaveClicked() {
     cfg.model           = m_modelEdit->text().trimmed();
     cfg.timeoutMs       = m_timeoutSpin->value() * 1000;
     cfg.showBubbleFirst = m_bubbleFirstCheck->isChecked();
+    cfg.processBlacklist.clear();
     for (const QString& item : m_blacklistEdit->text().split(',', Qt::SkipEmptyParts)) {
         QString clean = item.trimmed().toLower();
         if (!clean.isEmpty()) cfg.processBlacklist.append(clean);

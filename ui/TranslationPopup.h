@@ -1,10 +1,13 @@
 #pragma once
 
-#include <QWidget>
 #include <QLabel>
-#include <QTextEdit>
-#include <QPushButton>
 #include <QPoint>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include "../core/TranslationResult.h"
 
 class TranslatorService;
 
@@ -18,6 +21,7 @@ public:
     bool isPinned() const { return m_isPinned; }
 
 protected:
+    void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -30,13 +34,42 @@ private slots:
     void onPinToggled(bool checked);
 
 private:
+    enum class StatusState {
+        Idle,
+        Loading,
+        Done,
+        Error
+    };
+
     void setupUi();
+    void renderResult(const TranslationResult& result);
+    void rebuildDefinitions(const QList<DefinitionItem>& definitions);
+    void setStatus(StatusState state, const QString& text);
+    void updatePopupHeight();
     void positionNear(const QPoint& anchorPos);
+    void resetContentForLoading();
 
     QWidget* m_card = nullptr;
     QLabel* m_titleLabel = nullptr;
+    QLabel* m_langBadge = nullptr;
     QLabel* m_sourceLabel = nullptr;
-    QTextEdit* m_resultEdit = nullptr;
+
+    QScrollArea* m_scrollArea = nullptr;
+    QWidget* m_bodyWidget = nullptr;
+    QLabel* m_loadingLabel = nullptr;
+    QLabel* m_errorBanner = nullptr;
+    QLabel* m_translationLabel = nullptr;
+    QLabel* m_phoneticLabel = nullptr;
+
+    QWidget* m_defsContainer = nullptr;
+    QVBoxLayout* m_defsListLayout = nullptr;
+    QString m_lastDefsSignature;
+
+    QWidget* m_exampleCard = nullptr;
+    QLabel* m_exampleSrcLabel = nullptr;
+    QLabel* m_exampleDstLabel = nullptr;
+
+    QLabel* m_statusDot = nullptr;
     QLabel* m_statusLabel = nullptr;
 
     QPushButton* m_pinBtn = nullptr;
@@ -46,9 +79,10 @@ private:
 
     TranslatorService* m_translator = nullptr;
     QString m_currentSourceText;
-    QString m_fullResultText;
+    TranslationResult m_currentResult;
 
     bool m_isPinned = false;
     bool m_isDragging = false;
     QPoint m_dragOffset;
+    int m_lastScrollHeight = -1;
 };

@@ -1,17 +1,37 @@
 #include "TranslationPopup.h"
 #include "../network/TranslatorService.h"
 
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QGraphicsDropShadowEffect>
-#include <QGuiApplication>
 #include <QApplication>
 #include <QClipboard>
-#include <QScreen>
-#include <QMouseEvent>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QKeyEvent>
-#include <QTextCursor>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScreen>
 #include <QTimer>
+
+namespace {
+
+QString formatRichText(const QString& plain, double lineHeight = 1.55) {
+    QString escaped = plain.toHtmlEscaped();
+    escaped.replace('\n', QStringLiteral("<br>"));
+    return QStringLiteral("<div style=\"line-height:%1;\">%2</div>")
+        .arg(lineHeight, 0, 'f', 2)
+        .arg(escaped);
+}
+
+QFrame* createDivider(QWidget* parent) {
+    auto* line = new QFrame(parent);
+    line->setFrameShape(QFrame::HLine);
+    line->setFixedHeight(1);
+    line->setStyleSheet(QStringLiteral("background-color: #EEF0F4; border: none;"));
+    return line;
+}
+
+} // namespace
 
 TranslationPopup::TranslationPopup(QWidget* parent) : QWidget(parent) {
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
@@ -22,153 +42,588 @@ TranslationPopup::TranslationPopup(QWidget* parent) : QWidget(parent) {
     setupUi();
 
     connect(m_translator, &TranslatorService::translationStarted, this, [this]() {
-        m_fullResultText.clear();
-        m_resultEdit->clear();
-        m_statusLabel->setText("正在翻译...");
-        m_copyBtn->setEnabled(false);
+        resetContentForLoading();
+        setStatus(StatusState::Loading, QStringLiteral("正在翻译..."));
     });
 
-    connect(m_translator, &TranslatorService::translationDelta, this, [this](const QString& delta) {
-        m_fullResultText.append(delta);
-        QTextCursor cursor = m_resultEdit->textCursor();
-        cursor.movePosition(QTextCursor::End);
-        cursor.insertText(delta);
-        m_resultEdit->setTextCursor(cursor);
+    connect(m_translator, &TranslatorService::translationUpdated, this, [this](const TranslationResult& result) {
+        m_currentResult = result;
+        renderResult(result);
     });
 
-    connect(m_translator, &TranslatorService::translationFinished, this, [this](const QString& fullText) {
-        m_fullResultText = fullText;
-        m_statusLabel->setText("完成");
-        m_copyBtn->setEnabled(!fullText.trimmed().isEmpty());
+    connect(m_translator, &TranslatorService::translationFinished, this, [this](const TranslationResult& result) {
+        m_currentResult = result;
+        renderResult(result);
+        setStatus(StatusState::Done, result.fromCache ? QStringLiteral("已完成 · 缓存") : QStringLiteral("已完成"));
+        m_copyBtn->setEnabled(!result.primaryText().isEmpty());
     });
 
     connect(m_translator, &TranslatorService::translationError, this, [this](const QString& err) {
-        m_statusLabel->setText("出错");
-        m_resultEdit->setPlainText("⚠ " + err);
+        m_loadingLabel->hide();
+        m_translationLabel->hide();
+        m_phoneticLabel->hide();
+        m_defsContainer->hide();
+        m_exampleCard->hide();
+
+        m_errorBanner->setText(QStringLiteral("⚠ ") + err);
+        m_errorBanner->show();
+        setStatus(StatusState::Error, QStringLiteral("出错"));
         m_copyBtn->setEnabled(false);
+        updatePopupHeight();
     });
 }
 
 void TranslationPopup::setupUi() {
-    // 预留 10px 透明边距用于绘制柔和阴影
+    // 预留 12px 透明边距用于绘制柔和阴影
     auto* rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(10, 10, 10, 10);
+    rootLayout->setContentsMargins(12, 12, 12, 12);
 
     m_card = new QWidget(this);
-    m_card->setObjectName("PopupCard");
-    m_card->setFixedWidth(380);
-    m_card->setMinimumHeight(200);
-    m_card->setMaximumHeight(420);
-
-    auto* shadow = new QGraphicsDropShadowEffect(m_card);
-    shadow->setBlurRadius(18);
-    shadow->setOffset(0, 4);
-    shadow->setColor(QColor(0, 0, 0, 55));
-    m_card->setGraphicsEffect(shadow);
+    m_card->setObjectName(QStringLiteral("PopupCard"));
+    m_card->setFixedWidth(400);
 
     auto* cardLayout = new QVBoxLayout(m_card);
-    cardLayout->setContentsMargins(14, 10, 14, 10);
-    cardLayout->setSpacing(8);
+    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setSpacing(0);
 
-    // 1. 顶部栏（可拖拽）
-    auto* headerLayout = new QHBoxLayout();
-    headerLayout->setSpacing(6);
-    m_titleLabel = new QLabel("AI 划词翻译", m_card);
-    m_titleLabel->setStyleSheet("font-weight: bold; color: #1677FF; font-size: 13px;");
+    // 1. 顶部标题栏（可拖拽）
+    auto* headerWidget = new QWidget(m_card);
+    headerWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto* headerLayout = new QHBoxLayout(headerWidget);
+    headerLayout->setContentsMargins(16, 11, 12, 10);
+    headerLayout->setSpacing(8);
 
-    m_pinBtn = new QPushButton("固定", m_card);
+    m_titleLabel = new QLabel(QStringLiteral("AI 划词翻译"), headerWidget);
+    m_titleLabel->setObjectName(QStringLiteral("TitleLabel"));
+
+    m_langBadge = new QLabel(headerWidget);
+    m_langBadge->setObjectName(QStringLiteral("LangBadge"));
+    m_langBadge->hide();
+
+    m_pinBtn = new QPushButton(QStringLiteral("固定"), headerWidget);
+    m_pinBtn->setObjectName(QStringLiteral("HeaderBtn"));
     m_pinBtn->setCheckable(true);
     m_pinBtn->setFixedHeight(24);
     m_pinBtn->setCursor(Qt::PointingHandCursor);
 
-    m_closeBtn = new QPushButton("✕", m_card);
+    m_closeBtn = new QPushButton(QStringLiteral("✕"), headerWidget);
+    m_closeBtn->setObjectName(QStringLiteral("CloseBtn"));
     m_closeBtn->setFixedSize(24, 24);
     m_closeBtn->setCursor(Qt::PointingHandCursor);
 
     headerLayout->addWidget(m_titleLabel);
+    headerLayout->addWidget(m_langBadge);
     headerLayout->addStretch();
     headerLayout->addWidget(m_pinBtn);
     headerLayout->addWidget(m_closeBtn);
 
-    // 2. 原文预览（单行省略，避免超长文本撑爆弹窗）
-    m_sourceLabel = new QLabel(m_card);
-    m_sourceLabel->setStyleSheet("color: #666666; font-size: 12px; background: #F5F7FA; padding: 5px 8px; border-radius: 6px;");
-    m_sourceLabel->setMaximumHeight(32);
+    cardLayout->addWidget(headerWidget);
+    cardLayout->addWidget(createDivider(m_card));
 
-    // 3. 译文展示区
-    m_resultEdit = new QTextEdit(m_card);
-    m_resultEdit->setReadOnly(true);
-    m_resultEdit->setFrameShape(QFrame::NoFrame);
-    m_resultEdit->setStyleSheet("QTextEdit { background: transparent; color: #1F2329; font-size: 14px; line-height: 1.5; }");
+    // 2. 原文预览卡片
+    auto* sourceWrap = new QWidget(m_card);
+    sourceWrap->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto* sourceWrapLayout = new QVBoxLayout(sourceWrap);
+    sourceWrapLayout->setContentsMargins(14, 10, 14, 6);
+    sourceWrapLayout->setSpacing(0);
+
+    m_sourceLabel = new QLabel(sourceWrap);
+    m_sourceLabel->setObjectName(QStringLiteral("SourceLabel"));
+    m_sourceLabel->setWordWrap(true);
+    m_sourceLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    sourceWrapLayout->addWidget(m_sourceLabel);
+    cardLayout->addWidget(sourceWrap);
+
+    // 3. 结构化内容滚动区
+    m_scrollArea = new QScrollArea(m_card);
+    m_scrollArea->setObjectName(QStringLiteral("ContentScroll"));
+    m_scrollArea->setWidgetResizable(true);
+    m_scrollArea->setFrameShape(QFrame::NoFrame);
+    m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_scrollArea->viewport()->setAutoFillBackground(false);
+
+    m_bodyWidget = new QWidget(m_scrollArea);
+    m_bodyWidget->setObjectName(QStringLiteral("BodyWidget"));
+    auto* bodyLayout = new QVBoxLayout(m_bodyWidget);
+    bodyLayout->setContentsMargins(16, 6, 16, 12);
+    bodyLayout->setSpacing(10);
+
+    // 3.1 加载提示
+    m_loadingLabel = new QLabel(QStringLiteral("正在思考并翻译..."), m_bodyWidget);
+    m_loadingLabel->setObjectName(QStringLiteral("LoadingLabel"));
+    bodyLayout->addWidget(m_loadingLabel);
+
+    // 3.2 错误横幅
+    m_errorBanner = new QLabel(m_bodyWidget);
+    m_errorBanner->setObjectName(QStringLiteral("ErrorBanner"));
+    m_errorBanner->setWordWrap(true);
+    m_errorBanner->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_errorBanner->hide();
+    bodyLayout->addWidget(m_errorBanner);
+
+    // 3.3 主译文区
+    m_translationLabel = new QLabel(m_bodyWidget);
+    m_translationLabel->setObjectName(QStringLiteral("TranslationLabel"));
+    m_translationLabel->setWordWrap(true);
+    m_translationLabel->setTextFormat(Qt::RichText);
+    m_translationLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_translationLabel->hide();
+    bodyLayout->addWidget(m_translationLabel);
+
+    // 3.4 音标胶囊（仅单词模式有音标时显示）
+    auto* phoneticRow = new QHBoxLayout();
+    phoneticRow->setContentsMargins(0, 0, 0, 0);
+    m_phoneticLabel = new QLabel(m_bodyWidget);
+    m_phoneticLabel->setObjectName(QStringLiteral("PhoneticBadge"));
+    m_phoneticLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_phoneticLabel->hide();
+    phoneticRow->addWidget(m_phoneticLabel);
+    phoneticRow->addStretch();
+    bodyLayout->addLayout(phoneticRow);
+
+    // 3.5 词性释义区（仅单词模式有释义列表时显示）
+    m_defsContainer = new QWidget(m_bodyWidget);
+    auto* defsOuterLayout = new QVBoxLayout(m_defsContainer);
+    defsOuterLayout->setContentsMargins(0, 2, 0, 0);
+    defsOuterLayout->setSpacing(6);
+
+    auto* defsCaption = new QLabel(QStringLiteral("词性释义"), m_defsContainer);
+    defsCaption->setObjectName(QStringLiteral("SectionCaption"));
+    defsOuterLayout->addWidget(defsCaption);
+
+    m_defsListLayout = new QVBoxLayout();
+    m_defsListLayout->setContentsMargins(0, 0, 0, 0);
+    m_defsListLayout->setSpacing(6);
+    defsOuterLayout->addLayout(m_defsListLayout);
+
+    m_defsContainer->hide();
+    bodyLayout->addWidget(m_defsContainer);
+
+    // 3.6 双语例句卡片（仅单词模式有例句时显示）
+    m_exampleCard = new QWidget(m_bodyWidget);
+    m_exampleCard->setObjectName(QStringLiteral("ExampleCard"));
+    auto* exLayout = new QVBoxLayout(m_exampleCard);
+    exLayout->setContentsMargins(12, 9, 12, 9);
+    exLayout->setSpacing(4);
+
+    auto* exCaption = new QLabel(QStringLiteral("双语例句"), m_exampleCard);
+    exCaption->setObjectName(QStringLiteral("SectionCaption"));
+    exLayout->addWidget(exCaption);
+
+    m_exampleSrcLabel = new QLabel(m_exampleCard);
+    m_exampleSrcLabel->setObjectName(QStringLiteral("ExampleSrc"));
+    m_exampleSrcLabel->setWordWrap(true);
+    m_exampleSrcLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    exLayout->addWidget(m_exampleSrcLabel);
+
+    m_exampleDstLabel = new QLabel(m_exampleCard);
+    m_exampleDstLabel->setObjectName(QStringLiteral("ExampleDst"));
+    m_exampleDstLabel->setWordWrap(true);
+    m_exampleDstLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    exLayout->addWidget(m_exampleDstLabel);
+
+    m_exampleCard->hide();
+    bodyLayout->addWidget(m_exampleCard);
+
+    bodyLayout->addStretch();
+    m_scrollArea->setWidget(m_bodyWidget);
+    cardLayout->addWidget(m_scrollArea, 1);
+
+    cardLayout->addWidget(createDivider(m_card));
 
     // 4. 底部操作栏
-    auto* footerLayout = new QHBoxLayout();
-    m_statusLabel = new QLabel("就绪", m_card);
-    m_statusLabel->setStyleSheet("color: #8C8C8C; font-size: 12px;");
+    auto* footerWidget = new QWidget(m_card);
+    footerWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto* footerLayout = new QHBoxLayout(footerWidget);
+    footerLayout->setContentsMargins(16, 9, 14, 10);
+    footerLayout->setSpacing(8);
 
-    m_retryBtn = new QPushButton("重试", m_card);
-    m_copyBtn = new QPushButton("复制译文", m_card);
+    m_statusDot = new QLabel(footerWidget);
+    m_statusDot->setFixedSize(7, 7);
+
+    m_statusLabel = new QLabel(QStringLiteral("就绪"), footerWidget);
+    m_statusLabel->setObjectName(QStringLiteral("StatusLabel"));
+
+    m_retryBtn = new QPushButton(QStringLiteral("重试"), footerWidget);
+    m_retryBtn->setObjectName(QStringLiteral("SecondaryBtn"));
     m_retryBtn->setCursor(Qt::PointingHandCursor);
+
+    m_copyBtn = new QPushButton(QStringLiteral("复制译文"), footerWidget);
+    m_copyBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     m_copyBtn->setCursor(Qt::PointingHandCursor);
     m_copyBtn->setEnabled(false);
 
+    footerLayout->addWidget(m_statusDot);
     footerLayout->addWidget(m_statusLabel);
     footerLayout->addStretch();
     footerLayout->addWidget(m_retryBtn);
     footerLayout->addWidget(m_copyBtn);
 
-    cardLayout->addLayout(headerLayout);
-    cardLayout->addWidget(m_sourceLabel);
-    cardLayout->addWidget(m_resultEdit, 1);
-    cardLayout->addLayout(footerLayout);
-
+    cardLayout->addWidget(footerWidget);
     rootLayout->addWidget(m_card);
 
-    m_card->setStyleSheet(R"(
+    m_card->setStyleSheet(QStringLiteral(R"(
         QWidget#PopupCard {
             background-color: #FFFFFF;
-            border: 1px solid #E5E7EB;
-            border-radius: 10px;
+            border: 1px solid #E2E8F0;
+            border-radius: 12px;
+            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
         }
-        QPushButton {
-            background-color: #F3F4F6;
-            color: #374151;
-            border: none;
-            border-radius: 5px;
-            padding: 3px 10px;
+        QLabel#TitleLabel {
+            font-size: 13px;
+            font-weight: 600;
+            color: #0F172A;
+        }
+        QLabel#LangBadge {
+            background-color: #EFF6FF;
+            color: #2563EB;
+            border-radius: 9px;
+            padding: 2px 8px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QLabel#SourceLabel {
+            background-color: #F6F8FA;
+            color: #475569;
+            border: 1px solid #EEF2F6;
+            border-radius: 8px;
+            padding: 7px 10px;
             font-size: 12px;
         }
-        QPushButton:hover {
-            background-color: #E5E7EB;
+        QScrollArea#ContentScroll, QWidget#BodyWidget {
+            background: transparent;
         }
-        QPushButton:checked {
-            background-color: #E6F4FF;
-            color: #1677FF;
-            font-weight: bold;
+        QScrollBar:vertical {
+            background: transparent;
+            width: 6px;
+            margin: 4px 2px 4px 0;
         }
-        QPushButton:disabled {
-            color: #B0B5BD;
+        QScrollBar::handle:vertical {
+            background: #CBD5E1;
+            border-radius: 3px;
+            min-height: 24px;
         }
-    )");
+        QScrollBar::handle:vertical:hover {
+            background: #94A3B8;
+        }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+            height: 0px;
+        }
+        QLabel#LoadingLabel {
+            color: #94A3B8;
+            font-size: 13px;
+            padding: 4px 0;
+        }
+        QLabel#ErrorBanner {
+            background-color: #FEF2F2;
+            color: #DC2626;
+            border: 1px solid #FECACA;
+            border-radius: 8px;
+            padding: 9px 11px;
+            font-size: 12.5px;
+        }
+        QLabel#TranslationLabel {
+            color: #111827;
+            font-size: 15px;
+        }
+        QLabel#PhoneticBadge {
+            background-color: #F1F5F9;
+            color: #334155;
+            border-radius: 6px;
+            padding: 2px 8px;
+            font-family: "Segoe UI", "Consolas", sans-serif;
+            font-size: 12px;
+        }
+        QLabel#SectionCaption {
+            color: #94A3B8;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QLabel#PosBadge {
+            background-color: #EFF6FF;
+            color: #1D4ED8;
+            border-radius: 4px;
+            padding: 1px 6px;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+        QLabel#DefMeaning {
+            color: #1E293B;
+            font-size: 13px;
+        }
+        QWidget#ExampleCard {
+            background-color: #F8FAFC;
+            border: 1px solid #EEF2F6;
+            border-left: 3px solid #2563EB;
+            border-radius: 7px;
+        }
+        QLabel#ExampleSrc {
+            color: #1E293B;
+            font-size: 12.5px;
+        }
+        QLabel#ExampleDst {
+            color: #64748B;
+            font-size: 12px;
+        }
+        QLabel#StatusLabel {
+            color: #64748B;
+            font-size: 12px;
+        }
+        QPushButton#HeaderBtn {
+            background-color: transparent;
+            color: #64748B;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            padding: 2px 8px;
+            font-size: 12px;
+        }
+        QPushButton#HeaderBtn:hover {
+            background-color: #F1F5F9;
+            color: #0F172A;
+        }
+        QPushButton#HeaderBtn:checked {
+            background-color: #EFF6FF;
+            color: #2563EB;
+            border-color: #BFDBFE;
+            font-weight: 600;
+        }
+        QPushButton#CloseBtn {
+            background-color: transparent;
+            color: #64748B;
+            border: none;
+            border-radius: 6px;
+            font-size: 13px;
+        }
+        QPushButton#CloseBtn:hover {
+            background-color: #FEE2E2;
+            color: #DC2626;
+        }
+        QPushButton#SecondaryBtn {
+            background-color: #F1F5F9;
+            color: #334155;
+            border: none;
+            border-radius: 6px;
+            padding: 4px 11px;
+            font-size: 12px;
+        }
+        QPushButton#SecondaryBtn:hover {
+            background-color: #E2E8F0;
+        }
+        QPushButton#PrimaryBtn {
+            background-color: #2563EB;
+            color: #FFFFFF;
+            border: none;
+            border-radius: 6px;
+            padding: 4px 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        QPushButton#PrimaryBtn:hover {
+            background-color: #1D4ED8;
+        }
+        QPushButton#PrimaryBtn:disabled {
+            background-color: #CBD5E1;
+            color: #FFFFFF;
+        }
+    )"));
+
+    setStatus(StatusState::Idle, QStringLiteral("就绪"));
 
     connect(m_pinBtn, &QPushButton::toggled, this, &TranslationPopup::onPinToggled);
     connect(m_closeBtn, &QPushButton::clicked, this, &QWidget::hide);
     connect(m_retryBtn, &QPushButton::clicked, this, &TranslationPopup::onRetryClicked);
     connect(m_copyBtn, &QPushButton::clicked, this, &TranslationPopup::onCopyClicked);
 
-    adjustSize();
+    updatePopupHeight();
+}
+
+void TranslationPopup::resetContentForLoading() {
+    m_currentResult = TranslationResult{};
+    m_lastDefsSignature.clear();
+
+    m_langBadge->hide();
+    m_errorBanner->hide();
+    m_translationLabel->hide();
+    m_phoneticLabel->hide();
+    m_defsContainer->hide();
+    m_exampleCard->hide();
+
+    m_loadingLabel->show();
+    m_copyBtn->setEnabled(false);
+    updatePopupHeight();
+}
+
+void TranslationPopup::renderResult(const TranslationResult& result) {
+    m_errorBanner->hide();
+
+    if (!result.langPair.isEmpty()) {
+        m_langBadge->setText(result.langPair);
+        m_langBadge->show();
+    }
+
+    const QString primary = result.primaryText();
+    if (!primary.isEmpty()) {
+        m_loadingLabel->hide();
+        m_translationLabel->setText(formatRichText(primary, 1.55));
+        m_translationLabel->show();
+    }
+
+    if (!result.phonetic.isEmpty()) {
+        m_phoneticLabel->setText(result.phonetic);
+        m_phoneticLabel->show();
+    } else {
+        m_phoneticLabel->hide();
+    }
+
+    if (!result.definitions.isEmpty()) {
+        rebuildDefinitions(result.definitions);
+        m_defsContainer->show();
+    } else {
+        m_defsContainer->hide();
+    }
+
+    if (!result.exampleSrc.isEmpty() || !result.exampleDst.isEmpty()) {
+        m_exampleSrcLabel->setVisible(!result.exampleSrc.isEmpty());
+        m_exampleSrcLabel->setText(result.exampleSrc);
+        m_exampleDstLabel->setVisible(!result.exampleDst.isEmpty());
+        m_exampleDstLabel->setText(result.exampleDst);
+        m_exampleCard->show();
+    } else {
+        m_exampleCard->hide();
+    }
+
+    updatePopupHeight();
+}
+
+void TranslationPopup::rebuildDefinitions(const QList<DefinitionItem>& definitions) {
+    QString sig;
+    for (const auto& item : definitions) {
+        sig += item.pos + '|' + item.meaning + '\n';
+    }
+    if (sig == m_lastDefsSignature) {
+        return;
+    }
+    m_lastDefsSignature = sig;
+
+    while (QLayoutItem* child = m_defsListLayout->takeAt(0)) {
+        if (QWidget* w = child->widget()) {
+            w->deleteLater();
+        }
+        delete child;
+    }
+
+    for (const auto& item : definitions) {
+        auto* rowWidget = new QWidget(m_defsContainer);
+        auto* rowLayout = new QHBoxLayout(rowWidget);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(8);
+
+        if (!item.pos.isEmpty()) {
+            auto* posLabel = new QLabel(item.pos, rowWidget);
+            posLabel->setObjectName(QStringLiteral("PosBadge"));
+            posLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            rowLayout->addWidget(posLabel, 0, Qt::AlignTop);
+        }
+
+        auto* meaningLabel = new QLabel(item.meaning, rowWidget);
+        meaningLabel->setObjectName(QStringLiteral("DefMeaning"));
+        meaningLabel->setWordWrap(true);
+        meaningLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        rowLayout->addWidget(meaningLabel, 1);
+
+        m_defsListLayout->addWidget(rowWidget);
+    }
+}
+
+void TranslationPopup::setStatus(StatusState state, const QString& text) {
+    QString dotColor = QStringLiteral("#94A3B8");
+    switch (state) {
+    case StatusState::Loading:
+        dotColor = QStringLiteral("#2563EB");
+        break;
+    case StatusState::Done:
+        dotColor = QStringLiteral("#16A34A");
+        break;
+    case StatusState::Error:
+        dotColor = QStringLiteral("#DC2626");
+        break;
+    case StatusState::Idle:
+    default:
+        break;
+    }
+    m_statusDot->setStyleSheet(
+        QStringLiteral("background-color: %1; border-radius: 3px;").arg(dotColor));
+    m_statusLabel->setText(text);
+}
+
+void TranslationPopup::updatePopupHeight() {
+    const int viewportWidth = m_card->width() - 12;
+    if (m_bodyWidget->layout()) {
+        m_bodyWidget->layout()->activate();
+    }
+    const int contentHeight =
+        (m_bodyWidget->layout() && m_bodyWidget->layout()->hasHeightForWidth())
+            ? m_bodyWidget->layout()->totalHeightForWidth(viewportWidth)
+            : m_bodyWidget->sizeHint().height();
+    const int clampedScrollHeight = qBound(56, contentHeight + 8, 280);
+
+    if (clampedScrollHeight != m_lastScrollHeight) {
+        m_lastScrollHeight = clampedScrollHeight;
+        m_scrollArea->setFixedHeight(clampedScrollHeight);
+    }
+
+    if (m_card->layout()) {
+        m_card->layout()->activate();
+    }
+    if (layout()) {
+        layout()->activate();
+    }
+
+    const int cardHeight = m_card->layout()
+                               ? m_card->layout()->totalHeightForWidth(m_card->width())
+                               : m_card->sizeHint().height();
+    m_card->setFixedHeight(cardHeight);
+
+    const QSize targetSize(m_card->width() + 24, cardHeight + 24);
+    if (size() != targetSize) {
+        setFixedSize(targetSize);
+    }
+    m_card->update();
+    update();
+}
+
+void TranslationPopup::paintEvent(QPaintEvent* event) {
+    Q_UNUSED(event);
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    // 直接绘制柔和多层圆角阴影，避免 QGraphicsDropShadowEffect 在透明窗口动态缩放时产生重影
+    const QRectF cardRect = m_card->geometry();
+    constexpr int layers = 8;
+    for (int i = 0; i < layers; ++i) {
+        const qreal spread = i + 1;
+        const int alpha = qMax(2, 20 - i * 2);
+        QRectF shadowRect = cardRect.adjusted(-spread * 0.8, -spread * 0.4 + 2.0,
+                                              spread * 0.8, spread * 1.1 + 2.0);
+        QPainterPath path;
+        path.addRoundedRect(shadowRect, 12.0 + spread * 0.4, 12.0 + spread * 0.4);
+        painter.fillPath(path, QColor(15, 23, 42, alpha));
+    }
 }
 
 void TranslationPopup::translateAndShow(const QString& text, const QPoint& anchorPos) {
     m_currentSourceText = text;
 
-    // 原文超出长度时截断展示，完整文本传给 AI
-    QString singleLine = text;
-    singleLine.replace('\n', ' ').replace('\r', ' ');
-    if (singleLine.length() > 45) {
-        singleLine = singleLine.left(45) + "...";
+    QString preview = text;
+    preview.replace('\r', ' ').replace('\n', ' ');
+    preview = preview.simplified();
+    if (preview.length() > 90) {
+        preview = preview.left(90) + QStringLiteral("...");
     }
-    m_sourceLabel->setText("原文: " + singleLine);
+    m_sourceLabel->setText(preview);
+    m_sourceLabel->setToolTip(text);
+
+    resetContentForLoading();
 
     if (!m_isPinned || !isVisible()) {
         positionNear(anchorPos);
@@ -187,10 +642,9 @@ void TranslationPopup::positionNear(const QPoint& anchorPos) {
     const int w = width();
     const int h = height();
 
-    int x = qBound(avail.left() + 4, anchorPos.x() - 20, avail.right() - w - 4);
+    const int x = qBound(avail.left() + 4, anchorPos.x() - 24, avail.right() - w - 4);
     int y = anchorPos.y() + 14;
 
-    // 若下方放不下，自动翻折到鼠标上方
     if (y + h > avail.bottom() - 4) {
         y = qMax(avail.top() + 4, anchorPos.y() - h - 14);
     }
@@ -198,11 +652,12 @@ void TranslationPopup::positionNear(const QPoint& anchorPos) {
 }
 
 void TranslationPopup::onCopyClicked() {
-    if (m_fullResultText.isEmpty()) return;
-    QApplication::clipboard()->setText(m_fullResultText);
-    m_copyBtn->setText("已复制 ✓");
+    const QString textToCopy = m_currentResult.primaryText();
+    if (textToCopy.isEmpty()) return;
+    QApplication::clipboard()->setText(textToCopy);
+    m_copyBtn->setText(QStringLiteral("已复制 ✓"));
     QTimer::singleShot(1500, this, [this]() {
-        if (m_copyBtn) m_copyBtn->setText("复制译文");
+        if (m_copyBtn) m_copyBtn->setText(QStringLiteral("复制译文"));
     });
 }
 
@@ -214,7 +669,7 @@ void TranslationPopup::onRetryClicked() {
 
 void TranslationPopup::onPinToggled(bool checked) {
     m_isPinned = checked;
-    m_pinBtn->setText(checked ? "已固定" : "固定");
+    m_pinBtn->setText(checked ? QStringLiteral("已固定") : QStringLiteral("固定"));
 }
 
 void TranslationPopup::mousePressEvent(QMouseEvent* event) {
@@ -247,7 +702,7 @@ void TranslationPopup::keyPressEvent(QKeyEvent* event) {
 }
 
 void TranslationPopup::hideEvent(QHideEvent* event) {
-    // 弹窗关闭时顺便取消未完成的网络请求，节省 Token
+    // 弹窗关闭时取消未完成的网络请求，节省 Token
     m_translator->cancel();
     QWidget::hideEvent(event);
 }
