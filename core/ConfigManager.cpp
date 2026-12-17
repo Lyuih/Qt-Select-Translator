@@ -25,6 +25,14 @@ void ConfigManager::load()
     settings.beginGroup("General");
     m_config.enableCapture = settings.value("enableCapture",m_config.enableCapture).toBool();
     m_config.showBubbleFirst = settings.value("showBubbleFirst", m_config.showBubbleFirst).toBool();
+    m_config.sourceLanguage = settings.value("sourceLanguage", m_config.sourceLanguage).toString().trimmed();
+    if (m_config.sourceLanguage.isEmpty()) {
+        m_config.sourceLanguage = "auto";
+    }
+    m_config.targetLanguage = settings.value("targetLanguage", m_config.targetLanguage).toString().trimmed();
+    if (m_config.targetLanguage.isEmpty()) {
+        m_config.targetLanguage = "auto";
+    }
 
     if (settings.contains("processBlacklist")) {
         QString raw = settings.value("processBlacklist").toString();
@@ -60,6 +68,8 @@ void ConfigManager::save()
     settings.beginGroup("General");
     settings.setValue("enableCapture", m_config.enableCapture);
     settings.setValue("showBubbleFirst", m_config.showBubbleFirst);
+    settings.setValue("sourceLanguage", m_config.sourceLanguage);
+    settings.setValue("targetLanguage", m_config.targetLanguage);
     settings.setValue("processBlacklist", m_config.processBlacklist.join(", "));
     settings.endGroup();
 
@@ -70,6 +80,7 @@ void ConfigManager::setConfig(const AppConfig &cfg)
 {
     m_config = cfg;
     save();
+    emit configChanged(m_config);
 }
 
 ConfigManager::ConfigManager(QObject *parent) : QObject(parent)

@@ -1,12 +1,16 @@
 #include "TranslationPopup.h"
+#include "../core/ConfigManager.h"
+#include "../core/LanguageCatalog.h"
 #include "../network/TranslatorService.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -80,25 +84,35 @@ void TranslationPopup::setupUi() {
 
     m_card = new QWidget(this);
     m_card->setObjectName(QStringLiteral("PopupCard"));
-    m_card->setFixedWidth(400);
+    m_card->setFixedWidth(420);
 
     auto* cardLayout = new QVBoxLayout(m_card);
     cardLayout->setContentsMargins(0, 0, 0, 0);
     cardLayout->setSpacing(0);
 
-    // 1. 顶部标题栏（可拖拽）
+    // 1. 顶部栏（源语言 ⇄ 目标语言 + 固定/关闭，空白处可拖拽）
     auto* headerWidget = new QWidget(m_card);
     headerWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto* headerLayout = new QHBoxLayout(headerWidget);
-    headerLayout->setContentsMargins(16, 11, 12, 10);
-    headerLayout->setSpacing(8);
+    headerLayout->setContentsMargins(14, 10, 12, 10);
+    headerLayout->setSpacing(6);
 
-    m_titleLabel = new QLabel(QStringLiteral("AI 划词翻译"), headerWidget);
-    m_titleLabel->setObjectName(QStringLiteral("TitleLabel"));
+    m_sourceLangBtn = new QPushButton(headerWidget);
+    m_sourceLangBtn->setObjectName(QStringLiteral("LangPillBtn"));
+    m_sourceLangBtn->setCursor(Qt::PointingHandCursor);
+    m_sourceLangBtn->setToolTip(QStringLiteral("点击选择源语言"));
 
-    m_langBadge = new QLabel(headerWidget);
-    m_langBadge->setObjectName(QStringLiteral("LangBadge"));
-    m_langBadge->hide();
+    m_swapLangBtn = new QPushButton(QStringLiteral("⇄"), headerWidget);
+    m_swapLangBtn->setObjectName(QStringLiteral("SwapLangBtn"));
+    m_swapLangBtn->setFixedSize(24, 24);
+    m_swapLangBtn->setCursor(Qt::PointingHandCursor);
+    m_swapLangBtn->setToolTip(QStringLiteral("互换源语言与目标语言并重新翻译"));
+
+    m_targetLangBtn = new QPushButton(headerWidget);
+    m_targetLangBtn->setObjectName(QStringLiteral("LangPillBtn"));
+    m_targetLangBtn->setCursor(Qt::PointingHandCursor);
+    m_targetLangBtn->setToolTip(QStringLiteral("点击选择目标语言"));
+    updateLangButtons();
 
     m_pinBtn = new QPushButton(QStringLiteral("固定"), headerWidget);
     m_pinBtn->setObjectName(QStringLiteral("HeaderBtn"));
@@ -111,8 +125,9 @@ void TranslationPopup::setupUi() {
     m_closeBtn->setFixedSize(24, 24);
     m_closeBtn->setCursor(Qt::PointingHandCursor);
 
-    headerLayout->addWidget(m_titleLabel);
-    headerLayout->addWidget(m_langBadge);
+    headerLayout->addWidget(m_sourceLangBtn);
+    headerLayout->addWidget(m_swapLangBtn);
+    headerLayout->addWidget(m_targetLangBtn);
     headerLayout->addStretch();
     headerLayout->addWidget(m_pinBtn);
     headerLayout->addWidget(m_closeBtn);
@@ -269,18 +284,30 @@ void TranslationPopup::setupUi() {
             border-radius: 12px;
             font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
         }
-        QLabel#TitleLabel {
+        QPushButton#LangPillBtn {
+            background-color: #EFF6FF;
+            color: #1D4ED8;
+            border: 1px solid #DBEAFE;
+            border-radius: 8px;
+            padding: 3px 9px;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+        QPushButton#LangPillBtn:hover {
+            background-color: #DBEAFE;
+            border-color: #93C5FD;
+        }
+        QPushButton#SwapLangBtn {
+            background-color: transparent;
+            color: #64748B;
+            border: none;
+            border-radius: 6px;
             font-size: 13px;
             font-weight: 600;
-            color: #0F172A;
         }
-        QLabel#LangBadge {
-            background-color: #EFF6FF;
+        QPushButton#SwapLangBtn:hover {
+            background-color: #F1F5F9;
             color: #2563EB;
-            border-radius: 9px;
-            padding: 2px 8px;
-            font-size: 11px;
-            font-weight: 600;
         }
         QLabel#SourceLabel {
             background-color: #F6F8FA;
@@ -429,19 +456,27 @@ void TranslationPopup::setupUi() {
 
     setStatus(StatusState::Idle, QStringLiteral("就绪"));
 
+    connect(m_sourceLangBtn, &QPushButton::clicked, this, &TranslationPopup::onSourceLangClicked);
+    connect(m_swapLangBtn, &QPushButton::clicked, this, &TranslationPopup::onSwapLangClicked);
+    connect(m_targetLangBtn, &QPushButton::clicked, this, &TranslationPopup::onTargetLangClicked);
     connect(m_pinBtn, &QPushButton::toggled, this, &TranslationPopup::onPinToggled);
     connect(m_closeBtn, &QPushButton::clicked, this, &QWidget::hide);
     connect(m_retryBtn, &QPushButton::clicked, this, &TranslationPopup::onRetryClicked);
     connect(m_copyBtn, &QPushButton::clicked, this, &TranslationPopup::onCopyClicked);
+    connect(&ConfigManager::instance(), &ConfigManager::configChanged, this, [this]() {
+        updateLangButtons();
+    });
 
     updatePopupHeight();
 }
 
 void TranslationPopup::resetContentForLoading() {
     m_currentResult = TranslationResult{};
+    m_detectedSrcTag.clear();
+    m_detectedDstTag.clear();
     m_lastDefsSignature.clear();
 
-    m_langBadge->hide();
+    updateLangButtons();
     m_errorBanner->hide();
     m_translationLabel->hide();
     m_phoneticLabel->hide();
@@ -457,8 +492,7 @@ void TranslationPopup::renderResult(const TranslationResult& result) {
     m_errorBanner->hide();
 
     if (!result.langPair.isEmpty()) {
-        m_langBadge->setText(result.langPair);
-        m_langBadge->show();
+        updateLangButtons(result.langPair);
     }
 
     const QString primary = result.primaryText();
@@ -670,6 +704,159 @@ void TranslationPopup::onRetryClicked() {
 void TranslationPopup::onPinToggled(bool checked) {
     m_isPinned = checked;
     m_pinBtn->setText(checked ? QStringLiteral("已固定") : QStringLiteral("固定"));
+}
+
+void TranslationPopup::updateLangButtons(const QString& detectedPair) {
+    if (!m_sourceLangBtn || !m_targetLangBtn) return;
+
+    if (!detectedPair.isEmpty()) {
+        // 解析 AI 返回的 "EN → JA" / "FR -> DE"
+        QString normalized = detectedPair;
+        normalized.replace(QStringLiteral("->"), QStringLiteral("→"));
+        const QStringList parts = normalized.split(QStringLiteral("→"), Qt::SkipEmptyParts);
+        if (parts.size() >= 2) {
+            m_detectedSrcTag = parts[0].trimmed();
+            m_detectedDstTag = parts[1].trimmed();
+        }
+    }
+
+    const AppConfig& cfg = ConfigManager::instance().config();
+
+    QString srcText;
+    if (LanguageCatalog::isAuto(cfg.sourceLanguage)) {
+        srcText = m_detectedSrcTag.isEmpty()
+                      ? QStringLiteral("自动检测")
+                      : QStringLiteral("自动 (%1)").arg(m_detectedSrcTag);
+    } else {
+        srcText = LanguageCatalog::shortNameFor(cfg.sourceLanguage, true);
+    }
+
+    QString dstText;
+    if (LanguageCatalog::isAuto(cfg.targetLanguage)) {
+        dstText = m_detectedDstTag.isEmpty()
+                      ? QStringLiteral("智能")
+                      : QStringLiteral("智能 (%1)").arg(m_detectedDstTag);
+    } else {
+        dstText = LanguageCatalog::shortNameFor(cfg.targetLanguage, false);
+    }
+
+    m_sourceLangBtn->setText(srcText + QStringLiteral(" ▾"));
+    m_targetLangBtn->setText(dstText + QStringLiteral(" ▾"));
+}
+
+void TranslationPopup::onSourceLangClicked() {
+    showLanguageMenu(true, m_sourceLangBtn);
+}
+
+void TranslationPopup::onTargetLangClicked() {
+    showLanguageMenu(false, m_targetLangBtn);
+}
+
+void TranslationPopup::onSwapLangClicked() {
+    AppConfig cfg = ConfigManager::instance().config();
+    QString newSrc = cfg.targetLanguage;
+    QString newDst = cfg.sourceLanguage;
+
+    // 若当前任一侧为 auto 且 AI 已识别出实际语种，互换时优先使用识别出的具体语种
+    if (LanguageCatalog::isAuto(newSrc) && !m_detectedDstTag.isEmpty()) {
+        newSrc = LanguageCatalog::normalizeDetectedCode(m_detectedDstTag);
+    }
+    if (LanguageCatalog::isAuto(newDst) && !m_detectedSrcTag.isEmpty()) {
+        newDst = LanguageCatalog::normalizeDetectedCode(m_detectedSrcTag);
+    }
+
+    if (cfg.sourceLanguage != newSrc || cfg.targetLanguage != newDst) {
+        cfg.sourceLanguage = newSrc;
+        cfg.targetLanguage = newDst;
+        ConfigManager::instance().setConfig(cfg);
+    }
+
+    if (!m_currentSourceText.isEmpty()) {
+        m_translator->translate(m_currentSourceText);
+    }
+}
+
+void TranslationPopup::showLanguageMenu(bool isSource, QPushButton* anchorBtn) {
+    QMenu menu(this);
+    menu.setStyleSheet(QStringLiteral(R"(
+        QMenu {
+            background-color: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 8px;
+            padding: 4px;
+            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-size: 12px;
+        }
+        QMenu::item {
+            padding: 5px 18px 5px 12px;
+            border-radius: 5px;
+            color: #1E293B;
+        }
+        QMenu::item:selected {
+            background-color: #EFF6FF;
+            color: #2563EB;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #EEF0F4;
+            margin: 4px 6px;
+        }
+    )"));
+
+    const AppConfig& cfg = ConfigManager::instance().config();
+    const QString current = isSource ? cfg.sourceLanguage : cfg.targetLanguage;
+    const auto options = isSource ? LanguageCatalog::sourceLanguages() : LanguageCatalog::targetLanguages();
+
+    auto* group = new QActionGroup(&menu);
+    group->setExclusive(true);
+
+    for (const auto& lang : options) {
+        if (!lang.showInQuickMenu) continue;
+        QAction* act = menu.addAction(lang.displayName);
+        act->setCheckable(true);
+        act->setChecked(lang.code.compare(current, Qt::CaseInsensitive) == 0);
+        act->setData(lang.code);
+        group->addAction(act);
+    }
+
+    menu.addSeparator();
+    QAction* moreAct = menu.addAction(QStringLiteral("更多语言 / 自定义..."));
+
+    QAction* chosen = menu.exec(anchorBtn->mapToGlobal(QPoint(0, anchorBtn->height() + 4)));
+    if (!chosen) return;
+
+    if (chosen == moreAct) {
+        const QString oldSrc = cfg.sourceLanguage;
+        const QString oldDst = cfg.targetLanguage;
+        emit openSettingsRequested();
+        const AppConfig& updated = ConfigManager::instance().config();
+        if ((updated.sourceLanguage != oldSrc || updated.targetLanguage != oldDst) &&
+            !m_currentSourceText.isEmpty()) {
+            m_translator->translate(m_currentSourceText);
+        }
+        return;
+    }
+
+    const QString newCode = chosen->data().toString();
+    AppConfig updatedCfg = ConfigManager::instance().config();
+    bool changed = false;
+    if (isSource) {
+        if (updatedCfg.sourceLanguage != newCode) {
+            updatedCfg.sourceLanguage = newCode;
+            changed = true;
+        }
+    } else {
+        if (updatedCfg.targetLanguage != newCode) {
+            updatedCfg.targetLanguage = newCode;
+            changed = true;
+        }
+    }
+    if (changed) {
+        ConfigManager::instance().setConfig(updatedCfg);
+    }
+    if (!m_currentSourceText.isEmpty()) {
+        m_translator->translate(m_currentSourceText);
+    }
 }
 
 void TranslationPopup::mousePressEvent(QMouseEvent* event) {

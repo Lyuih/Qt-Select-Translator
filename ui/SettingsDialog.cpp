@@ -1,6 +1,8 @@
 #include "SettingsDialog.h"
 #include "../core/ConfigManager.h"
+#include "../core/LanguageCatalog.h"
 
+#include <QCompleter>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -9,7 +11,7 @@
 
 SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle("AI 划词翻译 - 设置");
-    setMinimumWidth(440);
+    setMinimumWidth(520);
 
     const AppConfig& cfg = ConfigManager::instance().config();
 
@@ -42,6 +44,80 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     m_timeoutSpin->setSuffix(" 秒");
     m_timeoutSpin->setValue(cfg.timeoutMs / 1000);
 
+    auto setupLangCombo = [this](const QList<LanguageOption>& options,
+                                 const QString& currentCode,
+                                 const QString& placeholder,
+                                 bool isSource) -> QComboBox* {
+        auto* combo = new QComboBox(this);
+        combo->setEditable(true);
+        combo->setInsertPolicy(QComboBox::NoInsert);
+        combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        for (const auto& lang : options) {
+            combo->addItem(lang.displayName, lang.code);
+        }
+        if (auto* comp = combo->completer()) {
+            comp->setCompletionMode(QCompleter::PopupCompletion);
+            comp->setFilterMode(Qt::MatchContains);
+            comp->setCaseSensitivity(Qt::CaseInsensitive);
+        }
+        if (auto* le = combo->lineEdit()) {
+            le->setPlaceholderText(placeholder);
+        }
+        const int idx = combo->findData(currentCode, Qt::UserRole, Qt::MatchFixedString);
+        if (idx >= 0) {
+            combo->setCurrentIndex(idx);
+        } else {
+            combo->setEditText(LanguageCatalog::displayNameFor(currentCode, isSource));
+        }
+        return combo;
+    };
+
+    auto readComboCode = [](QComboBox* combo, bool isSource) -> QString {
+        const QString text = combo->currentText().trimmed();
+        const int idx = combo->findText(text, Qt::MatchFixedString);
+        if (idx >= 0) {
+            return combo->itemData(idx).toString();
+        }
+        return LanguageCatalog::codeForInput(text, isSource);
+    };
+
+    auto setComboCode = [](QComboBox* combo, const QString& code, bool isSource) {
+        const int idx = combo->findData(code, Qt::UserRole, Qt::MatchFixedString);
+        if (idx >= 0) {
+            combo->setCurrentIndex(idx);
+        } else {
+            combo->setEditText(LanguageCatalog::displayNameFor(code, isSource));
+        }
+    };
+
+    m_sourceLangCombo = setupLangCombo(
+        LanguageCatalog::sourceLanguages(),
+        cfg.sourceLanguage,
+        QStringLiteral("源语言（自动检测或输入任意语言）"),
+        true);
+
+    auto* swapLangBtn = new QPushButton(QStringLiteral("⇄"), this);
+    swapLangBtn->setFixedWidth(34);
+    swapLangBtn->setToolTip(QStringLiteral("互换源语言与目标语言"));
+    connect(swapLangBtn, &QPushButton::clicked, this, [this, readComboCode, setComboCode]() {
+        const QString src = readComboCode(m_sourceLangCombo, true);
+        const QString dst = readComboCode(m_targetLangCombo, false);
+        setComboCode(m_sourceLangCombo, dst, true);
+        setComboCode(m_targetLangCombo, src, false);
+    });
+
+    m_targetLangCombo = setupLangCombo(
+        LanguageCatalog::targetLanguages(),
+        cfg.targetLanguage,
+        QStringLiteral("目标语言（选择或输入任意语言）"),
+        false);
+
+    auto* langPairLayout = new QHBoxLayout();
+    langPairLayout->setSpacing(6);
+    langPairLayout->addWidget(m_sourceLangCombo, 1);
+    langPairLayout->addWidget(swapLangBtn);
+    langPairLayout->addWidget(m_targetLangCombo, 1);
+
     m_bubbleFirstCheck = new QCheckBox("划词后先显示“译”字小气泡（取消勾选则直接弹窗翻译）", this);
     m_bubbleFirstCheck->setChecked(cfg.showBubbleFirst);
 
@@ -55,6 +131,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     formLayout->addRow("API Key:", keyLayout);
     formLayout->addRow("模型名称:", m_modelEdit);
     formLayout->addRow("请求超时:", m_timeoutSpin);
+    formLayout->addRow("翻译语言:", langPairLayout);
     formLayout->addRow("触发方式:", m_bubbleFirstCheck);
     formLayout->addRow("忽略进程:", m_blacklistEdit);
     formLayout->addRow("系统集成:", m_autoStartCheck);
@@ -76,6 +153,16 @@ void SettingsDialog::onSaveClicked() {
     cfg.apiKey          = m_apiKeyEdit->text().trimmed();
     cfg.model           = m_modelEdit->text().trimmed();
     cfg.timeoutMs       = m_timeoutSpin->value() * 1000;
+    auto resolveComboCode = [](QComboBox* combo, bool isSource) -> QString {
+        const QString langInput = combo->currentText().trimmed();
+        const int matchedIdx = combo->findText(langInput, Qt::MatchFixedString);
+        if (matchedIdx >= 0) {
+            return combo->itemData(matchedIdx).toString();
+        }
+        return LanguageCatalog::codeForInput(langInput, isSource);
+    };
+    cfg.sourceLanguage  = resolveComboCode(m_sourceLangCombo, true);
+    cfg.targetLanguage  = resolveComboCode(m_targetLangCombo, false);
     cfg.showBubbleFirst = m_bubbleFirstCheck->isChecked();
     cfg.processBlacklist.clear();
     for (const QString& item : m_blacklistEdit->text().split(',', Qt::SkipEmptyParts)) {

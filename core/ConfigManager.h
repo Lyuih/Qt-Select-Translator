@@ -13,6 +13,10 @@ struct AppConfig{
     bool enableCapture = true;
     // true: 先显示小气泡; false: 划词直接弹窗翻译
     bool showBubbleFirst = true;
+    // 源语言: "auto" 表示自动检测，也可为具体语言代码（如 "en", "ja"）或自定义语言名称
+    QString sourceLanguage = "auto";
+    // 目标语言: "auto" 表示智能中英互译，也可为具体语言代码（如 "ja", "fr"）或自定义语言名称
+    QString targetLanguage = "auto";
     //进程黑名单
     QStringList processBlacklist = {"photoshop.exe", "cs2.exe", "valorant.exe", "league of legends.exe"};
 };
@@ -28,6 +32,10 @@ public:
     void setConfig(const AppConfig& cfg);
     bool isAutoStartEnabled() const;
     void setAutoStartEnabled(bool enabled);
+
+signals:
+    void configChanged(const AppConfig& cfg);
+
 private:
     explicit ConfigManager(QObject* parent = nullptr);
     ~ConfigManager() override  = default;

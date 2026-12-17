@@ -1,5 +1,6 @@
 #include "TranslatorService.h"
 #include "../core/ConfigManager.h"
+#include "../core/LanguageCatalog.h"
 
 #include <QDebug>
 #include <QJsonArray>
@@ -106,7 +107,60 @@ TranslatorService::~TranslatorService() {
     cancel();
 }
 
-TranslationResult TranslatorService::parseStructuredText(const QString& rawText, bool isFinal) {
+bool TranslatorService::isSingleWordQuery(const QString& text) {
+    const QString s = text.trimmed();
+    if (s.isEmpty() || s.size() > 30) {
+        return false;
+    }
+
+    // 只要包含空白字符（空格、换行、制表符），说明至少是多个词/短语/句子，一律走简洁译文模式
+    for (const QChar ch : s) {
+        if (ch.isSpace()) {
+            return false;
+        }
+    }
+
+    // 包含数字、常见标点或代码符号（如括号、下划线、冒号、点、斜杠等），一律走简洁译文模式
+    static const QRegularExpression nonWordCharRe(
+        QStringLiteral("[0-9_.,!?;:/\\\\()\\[\\]{}<>\"`~@#$%^&*+=|。，！？；：、（）【】《》“”‘’]"));
+    if (nonWordCharRe.match(s).hasMatch()) {
+        return false;
+    }
+
+    // 判断是否包含 CJK（中文、日文假名、韩文）字符
+    bool hasCjk = false;
+    for (const QChar ch : s) {
+        const ushort u = ch.unicode();
+        if ((u >= 0x4E00 && u <= 0x9FFF) || // 中日韩统一表意文字
+            (u >= 0x3400 && u <= 0x4DBF) || // CJK 扩展 A
+            (u >= 0x3040 && u <= 0x30FF) || // 日文平假名/片假名
+            (u >= 0xAC00 && u <= 0xD7AF)) { // 韩文音节
+            hasCjk = true;
+            break;
+        }
+    }
+
+    if (hasCjk) {
+        // 中文/日文/韩文：仅 1~4 字纯词汇走词典模式，5 字及以上按短语/句子处理
+        return s.size() <= 4;
+    }
+
+    // 英文及其他空格分词语言：无空格的单个单词（允许连字符/撇号如 cross-platform、don't）
+    // 排除驼峰命名代码标识符（如 QNetworkAccessManager、setWidgetResizable）
+    int upperTransitions = 0;
+    for (int i = 1; i < s.size(); ++i) {
+        if (s[i].isUpper() && s[i - 1].isLower()) {
+            ++upperTransitions;
+        }
+    }
+    if (upperTransitions >= 1) {
+        return false;
+    }
+
+    return true;
+}
+
+TranslationResult TranslatorService::parseStructuredText(const QString& rawText, bool isFinal, bool allowWordDetails) {
     TranslationResult res;
     if (rawText.isEmpty()) {
         return res;
@@ -133,27 +187,33 @@ TranslationResult TranslatorService::parseStructuredText(const QString& rawText,
     res.langPair = extractTagContent(cleaned, QStringLiteral("lang"), isFinal, &openFlag);
     anyTag |= openFlag;
 
-    res.phonetic = extractTagContent(cleaned, QStringLiteral("phonetic"), isFinal, &openFlag);
-    anyTag |= openFlag;
-    // 清理模型可能输出的 "无" / "N/A" / "None" 占位
-    if (res.phonetic.compare(QStringLiteral("无"), Qt::CaseInsensitive) == 0 ||
-        res.phonetic.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0 ||
-        res.phonetic.compare(QStringLiteral("n/a"), Qt::CaseInsensitive) == 0) {
-        res.phonetic.clear();
+    if (allowWordDetails) {
+        res.phonetic = extractTagContent(cleaned, QStringLiteral("phonetic"), isFinal, &openFlag);
+        anyTag |= openFlag;
+        // 清理模型可能输出的 "无" / "N/A" / "None" 占位
+        if (res.phonetic.compare(QStringLiteral("无"), Qt::CaseInsensitive) == 0 ||
+            res.phonetic.compare(QStringLiteral("none"), Qt::CaseInsensitive) == 0 ||
+            res.phonetic.compare(QStringLiteral("n/a"), Qt::CaseInsensitive) == 0) {
+            res.phonetic.clear();
+        }
     }
 
     res.translation = extractTagContent(cleaned, QStringLiteral("translation"), isFinal, &openFlag);
     anyTag |= openFlag;
 
-    const QString defsRaw = extractTagContent(cleaned, QStringLiteral("definitions"), isFinal, &openFlag);
-    anyTag |= openFlag;
-    res.definitions = parseDefinitions(defsRaw);
+    if (allowWordDetails) {
+        const QString defsRaw = extractTagContent(cleaned, QStringLiteral("definitions"), isFinal, &openFlag);
+        anyTag |= openFlag;
+        res.definitions = parseDefinitions(defsRaw);
 
-    res.exampleSrc = extractTagContent(cleaned, QStringLiteral("example_src"), isFinal, &openFlag);
-    anyTag |= openFlag;
+        res.exampleSrc = extractTagContent(cleaned, QStringLiteral("example_src"), isFinal, &openFlag);
+        anyTag |= openFlag;
 
-    res.exampleDst = extractTagContent(cleaned, QStringLiteral("example_dst"), isFinal, &openFlag);
-    anyTag |= openFlag;
+        res.exampleDst = extractTagContent(cleaned, QStringLiteral("example_dst"), isFinal, &openFlag);
+        anyTag |= openFlag;
+    } else {
+        res.mode = QStringLiteral("sentence");
+    }
 
     if (!anyTag) {
         const QString trimmed = cleaned.trimmed();
@@ -181,7 +241,13 @@ void TranslatorService::translate(const QString& text, bool bypassCache) {
         return;
     }
 
-    const QString cacheKey = cfg.model + "|" + trimmed;
+    const QString sourceLang = cfg.sourceLanguage.trimmed().isEmpty()
+                                   ? QStringLiteral("auto")
+                                   : cfg.sourceLanguage.trimmed();
+    const QString targetLang = cfg.targetLanguage.trimmed().isEmpty()
+                                   ? QStringLiteral("auto")
+                                   : cfg.targetLanguage.trimmed();
+    const QString cacheKey = cfg.model + "|" + sourceLang + "->" + targetLang + "|" + trimmed;
     if (!bypassCache && m_cache.contains(cacheKey)) {
         TranslationResult cachedResult = *m_cache.object(cacheKey);
         cachedResult.fromCache = true;
@@ -199,11 +265,12 @@ void TranslatorService::translate(const QString& text, bool bypassCache) {
     cancel();
     m_isCanceling = false;
     m_currentCacheKey = cacheKey;
+    m_currentIsWordMode = isSingleWordQuery(trimmed);
 
     // 构造 OpenAI Chat Completions 请求体
     QJsonObject sysMsg;
     sysMsg["role"] = "system";
-    sysMsg["content"] = buildSystemPrompt();
+    sysMsg["content"] = buildSystemPrompt(sourceLang, targetLang, m_currentIsWordMode);
 
     QJsonObject userMsg;
     userMsg["role"] = "user";
@@ -308,7 +375,7 @@ void TranslatorService::onReplyFinished() {
 
     reply->deleteLater();
 
-    TranslationResult finalResult = parseStructuredText(m_accumulatedText, true);
+    TranslationResult finalResult = parseStructuredText(m_accumulatedText, true, m_currentIsWordMode);
     if (!finalResult.primaryText().isEmpty() && !m_currentCacheKey.isEmpty()) {
         m_cache.insert(m_currentCacheKey, new TranslationResult(finalResult));
     }
@@ -322,30 +389,77 @@ void TranslatorService::onTimeout() {
     emit translationError("请求超时，请检查网络连接或 API 地址是否可用");
 }
 
-QString TranslatorService::buildSystemPrompt() const {
-    return QStringLiteral(R"(你是一个精准、高效的桌面划词翻译助手。请自动识别用户输入文本的语言和类型，并严格按照以下 XML 标签格式输出，禁止输出任何标签之外的解释、寒暄或 Markdown 代码块标记：
+QString TranslatorService::buildSystemPrompt(const QString& sourceLanguage,
+                                             const QString& targetLanguage,
+                                             bool isWordMode) const {
+    const bool srcAuto = LanguageCatalog::isAuto(sourceLanguage);
+    const bool dstAuto = LanguageCatalog::isAuto(targetLanguage);
+    const QString srcName = LanguageCatalog::promptNameFor(sourceLanguage);
+    const QString dstName = LanguageCatalog::promptNameFor(targetLanguage);
+
+    QString langRule;
+    if (srcAuto && dstAuto) {
+        langRule = QStringLiteral(
+            "- 自动识别输入文本的源语言：若输入为中文，翻译为自然地道的英语；若输入为其他任意语言，翻译为地道流畅的简体中文。\n"
+            "- 所有译文、词性释义及译文例句均使用最终目标语言书写。");
+    } else if (srcAuto && !dstAuto) {
+        langRule = QStringLiteral(
+            "- 自动识别输入文本的源语言（支持世界上任意语言），并将其准确、地道地翻译为【%1】。\n"
+            "- 所有 <translation>、<definitions> 释义以及 <example_dst> 必须使用【%1】书写，<example_src> 使用识别出的源语言书写。\n"
+            "- 严格以【%1】作为目标语言输出，不要擅自改译成其他语言。")
+            .arg(dstName);
+    } else if (!srcAuto && !dstAuto) {
+        langRule = QStringLiteral(
+            "- 将输入的【%1】文本准确、地道地翻译为【%2】。\n"
+            "- 所有 <translation>、<definitions> 释义以及 <example_dst> 必须使用【%2】书写，<example_src> 使用【%1】书写。\n"
+            "- 严格遵守【%1】→【%2】的翻译方向，不要擅自改译成其他语言。")
+            .arg(srcName, dstName);
+    } else {
+        // 源语言已指定，目标语言为智能模式
+        const bool srcIsChinese =
+            sourceLanguage.compare(QStringLiteral("zh-CN"), Qt::CaseInsensitive) == 0 ||
+            sourceLanguage.compare(QStringLiteral("zh-TW"), Qt::CaseInsensitive) == 0 ||
+            srcName.contains(QStringLiteral("中文")) ||
+            srcName.contains(QStringLiteral("Chinese"), Qt::CaseInsensitive);
+        const QString resolvedTarget = srcIsChinese
+                                           ? QStringLiteral("英语 (English)")
+                                           : QStringLiteral("简体中文 (Simplified Chinese)");
+        langRule = QStringLiteral(
+            "- 将输入的【%1】文本准确、地道地翻译为【%2】。\n"
+            "- 所有 <translation>、<definitions> 释义以及 <example_dst> 必须使用【%2】书写，<example_src> 使用【%1】书写。")
+            .arg(srcName, resolvedTarget);
+    }
+
+    if (isWordMode) {
+        return QStringLiteral(R"(你是一个精准、高效的桌面划词词典助手。用户发来的是一个单词/词汇，请严格按照以下 XML 标签格式输出，禁止输出任何标签之外的解释、寒暄或 Markdown 代码块标记：
 
 语言规则：
-- 若输入为外语（如英文、日文、韩文等），翻译为地道流畅的简体中文。
-- 若输入为中文，翻译为自然地道的英文。
+%1
+
+输出格式（无音标或读音标注时省略 <phonetic> 标签）：
+<mode>word</mode>
+<lang>源语言代码 → 目标语言代码（如 EN → JA、FR → DE、ES → KO、ZH → AR 等）</lang>
+<phonetic>源语言单词的音标或读音（如国际音标 /ˌserənˈdɪpəti/、日语假名/罗马音、拼音等）</phonetic>
+<translation>最核心、简洁的目标语言译文</translation>
+<definitions>
+词性. 目标语言简明释义1（每行一条，词性用缩写如 n. v. adj. adv. phr.）
+词性. 目标语言简明释义2（最多3条）
+</definitions>
+<example_src>1条简短自然的源语言例句</example_src>
+<example_dst>该例句对应的目标语言译文</example_dst>)")
+            .arg(langRule);
+    }
+
+    return QStringLiteral(R"(你是一个精准、高效的桌面划词翻译助手。请将用户输入文本直接翻译为地道流畅的目标语言，严格仅输出以下 3 个 XML 标签，严禁输出音标、词性释义、例句或任何标签之外的解释、寒暄与 Markdown 代码块标记：
+
+语言规则：
+%1
 
 输出格式：
-1. 若输入是【单词或简短词组】，输出以下标签（无音标时省略 <phonetic> 标签）：
-<mode>word</mode>
-<lang>源语言代码 → 目标语言代码（如 EN → ZH 或 ZH → EN）</lang>
-<phonetic>音标（如 /ˌserənˈdɪpəti/）</phonetic>
-<translation>最核心、简洁的译文</translation>
-<definitions>
-词性. 简明释义1（每行一条，词性用缩写如 n. v. adj. adv. phr.）
-词性. 简明释义2（最多3条）
-</definitions>
-<example_src>1条简短自然的原语言例句</example_src>
-<example_dst>该例句对应的译文</example_dst>
-
-2. 若输入是【完整句子、段落或代码注释】，仅输出以下3个标签：
 <mode>sentence</mode>
-<lang>源语言代码 → 目标语言代码（如 EN → ZH 或 ZH → EN）</lang>
-<translation>地道流畅的完整译文</translation>)");
+<lang>源语言代码 → 目标语言代码（如 EN → JA、FR → DE、ES → KO、ZH → AR 等）</lang>
+<translation>地道流畅的目标语言完整译文</translation>)")
+        .arg(langRule);
 }
 
 void TranslatorService::processSseLine(const QByteArray& line) {
@@ -374,7 +488,7 @@ void TranslatorService::processSseLine(const QByteArray& line) {
         if (!chunk.isEmpty()) {
             m_accumulatedText.append(chunk);
             emit translationDelta(chunk);
-            emit translationUpdated(parseStructuredText(m_accumulatedText, false));
+            emit translationUpdated(parseStructuredText(m_accumulatedText, false, m_currentIsWordMode));
         }
     }
 }

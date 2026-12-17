@@ -20,6 +20,9 @@ public:
     void translateAndShow(const QString& text, const QPoint& anchorPos);
     bool isPinned() const { return m_isPinned; }
 
+signals:
+    void openSettingsRequested();
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -32,6 +35,9 @@ private slots:
     void onCopyClicked();
     void onRetryClicked();
     void onPinToggled(bool checked);
+    void onSourceLangClicked();
+    void onTargetLangClicked();
+    void onSwapLangClicked();
 
 private:
     enum class StatusState {
@@ -46,12 +52,15 @@ private:
     void rebuildDefinitions(const QList<DefinitionItem>& definitions);
     void setStatus(StatusState state, const QString& text);
     void updatePopupHeight();
+    void updateLangButtons(const QString& detectedPair = QString());
+    void showLanguageMenu(bool isSource, QPushButton* anchorBtn);
     void positionNear(const QPoint& anchorPos);
     void resetContentForLoading();
 
     QWidget* m_card = nullptr;
-    QLabel* m_titleLabel = nullptr;
-    QLabel* m_langBadge = nullptr;
+    QPushButton* m_sourceLangBtn = nullptr;
+    QPushButton* m_swapLangBtn = nullptr;
+    QPushButton* m_targetLangBtn = nullptr;
     QLabel* m_sourceLabel = nullptr;
 
     QScrollArea* m_scrollArea = nullptr;
@@ -79,6 +88,8 @@ private:
 
     TranslatorService* m_translator = nullptr;
     QString m_currentSourceText;
+    QString m_detectedSrcTag;
+    QString m_detectedDstTag;
     TranslationResult m_currentResult;
 
     bool m_isPinned = false;

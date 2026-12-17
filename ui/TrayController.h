@@ -4,6 +4,7 @@
 #include <QSystemTrayIcon>
 #include <QMenu>
 #include <QAction>
+#include <QActionGroup>
 #include <QPoint>
 
 class TestWindow;
@@ -35,10 +36,15 @@ private slots:
 
 private:
     void createTrayIcon();
+    void syncLanguageMenus();
     QIcon generateAppIcon(bool active);
 
     QSystemTrayIcon* m_trayIcon = nullptr;
     QMenu* m_menu = nullptr;
+    QMenu* m_sourceLangMenu = nullptr;
+    QMenu* m_targetLangMenu = nullptr;
+    QActionGroup* m_sourceLangGroup = nullptr;
+    QActionGroup* m_targetLangGroup = nullptr;
     QAction* m_toggleAction = nullptr;
 
     TestWindow* m_testWindow = nullptr;
