@@ -118,6 +118,13 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     langPairLayout->addWidget(swapLangBtn);
     langPairLayout->addWidget(m_targetLangCombo, 1);
 
+    m_styleCombo = new QComboBox(this);
+    m_styleCombo->addItem(QStringLiteral("标准 (默认)"), QStringLiteral("standard"));
+    m_styleCombo->addItem(QStringLiteral("口语 (日常自然)"), QStringLiteral("spoken"));
+    m_styleCombo->addItem(QStringLiteral("书面语 (正式严谨)"), QStringLiteral("written"));
+    const int styleIdx = m_styleCombo->findData(cfg.translationStyle);
+    m_styleCombo->setCurrentIndex(styleIdx >= 0 ? styleIdx : 0);
+
     m_bubbleFirstCheck = new QCheckBox("划词后先显示“译”字小气泡（取消勾选则直接弹窗翻译）", this);
     m_bubbleFirstCheck->setChecked(cfg.showBubbleFirst);
 
@@ -132,6 +139,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     formLayout->addRow("模型名称:", m_modelEdit);
     formLayout->addRow("请求超时:", m_timeoutSpin);
     formLayout->addRow("翻译语言:", langPairLayout);
+    formLayout->addRow("语体风格:", m_styleCombo);
     formLayout->addRow("触发方式:", m_bubbleFirstCheck);
     formLayout->addRow("忽略进程:", m_blacklistEdit);
     formLayout->addRow("系统集成:", m_autoStartCheck);
@@ -161,9 +169,10 @@ void SettingsDialog::onSaveClicked() {
         }
         return LanguageCatalog::codeForInput(langInput, isSource);
     };
-    cfg.sourceLanguage  = resolveComboCode(m_sourceLangCombo, true);
-    cfg.targetLanguage  = resolveComboCode(m_targetLangCombo, false);
-    cfg.showBubbleFirst = m_bubbleFirstCheck->isChecked();
+    cfg.sourceLanguage   = resolveComboCode(m_sourceLangCombo, true);
+    cfg.targetLanguage   = resolveComboCode(m_targetLangCombo, false);
+    cfg.translationStyle = m_styleCombo->currentData().toString();
+    cfg.showBubbleFirst  = m_bubbleFirstCheck->isChecked();
     cfg.processBlacklist.clear();
     for (const QString& item : m_blacklistEdit->text().split(',', Qt::SkipEmptyParts)) {
         QString clean = item.trimmed().toLower();

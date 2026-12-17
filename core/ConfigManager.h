@@ -17,6 +17,8 @@ struct AppConfig{
     QString sourceLanguage = "auto";
     // 目标语言: "auto" 表示智能中英互译，也可为具体语言代码（如 "ja", "fr"）或自定义语言名称
     QString targetLanguage = "auto";
+    // 语体风格: "standard" (标准，默认) | "spoken" (口语) | "written" (书面语)
+    QString translationStyle = "standard";
     //进程黑名单
     QStringList processBlacklist = {"photoshop.exe", "cs2.exe", "valorant.exe", "league of legends.exe"};
 };

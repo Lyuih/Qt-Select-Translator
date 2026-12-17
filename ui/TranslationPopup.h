@@ -38,6 +38,7 @@ private slots:
     void onSourceLangClicked();
     void onTargetLangClicked();
     void onSwapLangClicked();
+    void onStyleSelected(const QString& style);
 
 private:
     enum class StatusState {
@@ -53,6 +54,7 @@ private:
     void setStatus(StatusState state, const QString& text);
     void updatePopupHeight();
     void updateLangButtons(const QString& detectedPair = QString());
+    void syncStyleButtons();
     void showLanguageMenu(bool isSource, QPushButton* anchorBtn);
     void positionNear(const QPoint& anchorPos);
     void resetContentForLoading();
@@ -82,6 +84,9 @@ private:
     QLabel* m_statusLabel = nullptr;
 
     QPushButton* m_pinBtn = nullptr;
+    QPushButton* m_standardBtn = nullptr;
+    QPushButton* m_spokenBtn = nullptr;
+    QPushButton* m_writtenBtn = nullptr;
     QPushButton* m_retryBtn = nullptr;
     QPushButton* m_copyBtn = nullptr;
     QPushButton* m_closeBtn = nullptr;

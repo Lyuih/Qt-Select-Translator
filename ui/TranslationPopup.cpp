@@ -259,6 +259,36 @@ void TranslationPopup::setupUi() {
     m_statusLabel = new QLabel(QStringLiteral("就绪"), footerWidget);
     m_statusLabel->setObjectName(QStringLiteral("StatusLabel"));
 
+    // 标准 / 口语 / 书面语 一键切换胶囊
+    auto* styleSegment = new QWidget(footerWidget);
+    styleSegment->setObjectName(QStringLiteral("StyleSegment"));
+    auto* styleSegLayout = new QHBoxLayout(styleSegment);
+    styleSegLayout->setContentsMargins(2, 2, 2, 2);
+    styleSegLayout->setSpacing(2);
+
+    m_standardBtn = new QPushButton(QStringLiteral("标准"), styleSegment);
+    m_standardBtn->setObjectName(QStringLiteral("StyleSegBtn"));
+    m_standardBtn->setCheckable(true);
+    m_standardBtn->setCursor(Qt::PointingHandCursor);
+    m_standardBtn->setToolTip(QStringLiteral("标准模式：忠实原文、自然准确"));
+
+    m_spokenBtn = new QPushButton(QStringLiteral("口语"), styleSegment);
+    m_spokenBtn->setObjectName(QStringLiteral("StyleSegBtn"));
+    m_spokenBtn->setCheckable(true);
+    m_spokenBtn->setCursor(Qt::PointingHandCursor);
+    m_spokenBtn->setToolTip(QStringLiteral("口语模式：日常自然地道表达"));
+
+    m_writtenBtn = new QPushButton(QStringLiteral("书面"), styleSegment);
+    m_writtenBtn->setObjectName(QStringLiteral("StyleSegBtn"));
+    m_writtenBtn->setCheckable(true);
+    m_writtenBtn->setCursor(Qt::PointingHandCursor);
+    m_writtenBtn->setToolTip(QStringLiteral("书面语模式：正式严谨规范表达"));
+
+    styleSegLayout->addWidget(m_standardBtn);
+    styleSegLayout->addWidget(m_spokenBtn);
+    styleSegLayout->addWidget(m_writtenBtn);
+    syncStyleButtons();
+
     m_retryBtn = new QPushButton(QStringLiteral("重试"), footerWidget);
     m_retryBtn->setObjectName(QStringLiteral("SecondaryBtn"));
     m_retryBtn->setCursor(Qt::PointingHandCursor);
@@ -270,6 +300,8 @@ void TranslationPopup::setupUi() {
 
     footerLayout->addWidget(m_statusDot);
     footerLayout->addWidget(m_statusLabel);
+    footerLayout->addSpacing(4);
+    footerLayout->addWidget(styleSegment);
     footerLayout->addStretch();
     footerLayout->addWidget(m_retryBtn);
     footerLayout->addWidget(m_copyBtn);
@@ -396,6 +428,26 @@ void TranslationPopup::setupUi() {
             color: #64748B;
             font-size: 12px;
         }
+        QWidget#StyleSegment {
+            background-color: #F1F5F9;
+            border-radius: 7px;
+        }
+        QPushButton#StyleSegBtn {
+            background-color: transparent;
+            color: #64748B;
+            border: none;
+            border-radius: 5px;
+            padding: 2px 6px;
+            font-size: 11px;
+        }
+        QPushButton#StyleSegBtn:hover {
+            color: #0F172A;
+        }
+        QPushButton#StyleSegBtn:checked {
+            background-color: #FFFFFF;
+            color: #2563EB;
+            font-weight: 600;
+        }
         QPushButton#HeaderBtn {
             background-color: transparent;
             color: #64748B;
@@ -459,12 +511,16 @@ void TranslationPopup::setupUi() {
     connect(m_sourceLangBtn, &QPushButton::clicked, this, &TranslationPopup::onSourceLangClicked);
     connect(m_swapLangBtn, &QPushButton::clicked, this, &TranslationPopup::onSwapLangClicked);
     connect(m_targetLangBtn, &QPushButton::clicked, this, &TranslationPopup::onTargetLangClicked);
+    connect(m_standardBtn, &QPushButton::clicked, this, [this]() { onStyleSelected(QStringLiteral("standard")); });
+    connect(m_spokenBtn, &QPushButton::clicked, this, [this]() { onStyleSelected(QStringLiteral("spoken")); });
+    connect(m_writtenBtn, &QPushButton::clicked, this, [this]() { onStyleSelected(QStringLiteral("written")); });
     connect(m_pinBtn, &QPushButton::toggled, this, &TranslationPopup::onPinToggled);
     connect(m_closeBtn, &QPushButton::clicked, this, &QWidget::hide);
     connect(m_retryBtn, &QPushButton::clicked, this, &TranslationPopup::onRetryClicked);
     connect(m_copyBtn, &QPushButton::clicked, this, &TranslationPopup::onCopyClicked);
     connect(&ConfigManager::instance(), &ConfigManager::configChanged, this, [this]() {
         updateLangButtons();
+        syncStyleButtons();
     });
 
     updatePopupHeight();
@@ -828,9 +884,12 @@ void TranslationPopup::showLanguageMenu(bool isSource, QPushButton* anchorBtn) {
     if (chosen == moreAct) {
         const QString oldSrc = cfg.sourceLanguage;
         const QString oldDst = cfg.targetLanguage;
+        const QString oldStyle = cfg.translationStyle;
         emit openSettingsRequested();
         const AppConfig& updated = ConfigManager::instance().config();
-        if ((updated.sourceLanguage != oldSrc || updated.targetLanguage != oldDst) &&
+        if ((updated.sourceLanguage != oldSrc ||
+             updated.targetLanguage != oldDst ||
+             updated.translationStyle != oldStyle) &&
             !m_currentSourceText.isEmpty()) {
             m_translator->translate(m_currentSourceText);
         }
@@ -855,6 +914,31 @@ void TranslationPopup::showLanguageMenu(bool isSource, QPushButton* anchorBtn) {
         ConfigManager::instance().setConfig(updatedCfg);
     }
     if (!m_currentSourceText.isEmpty()) {
+        m_translator->translate(m_currentSourceText);
+    }
+}
+
+void TranslationPopup::syncStyleButtons() {
+    if (!m_standardBtn || !m_spokenBtn || !m_writtenBtn) return;
+    const QString style = ConfigManager::instance().config().translationStyle;
+    const bool isSpoken = (style == QStringLiteral("spoken"));
+    const bool isWritten = (style == QStringLiteral("written"));
+    m_standardBtn->setChecked(!isSpoken && !isWritten);
+    m_spokenBtn->setChecked(isSpoken);
+    m_writtenBtn->setChecked(isWritten);
+}
+
+void TranslationPopup::onStyleSelected(const QString& style) {
+    AppConfig cfg = ConfigManager::instance().config();
+    const bool changed = (cfg.translationStyle != style);
+    if (changed) {
+        cfg.translationStyle = style;
+        ConfigManager::instance().setConfig(cfg);
+    } else {
+        // 保持当前选中态不被重复点击取消勾选
+        syncStyleButtons();
+    }
+    if (changed && !m_currentSourceText.isEmpty()) {
         m_translator->translate(m_currentSourceText);
     }
 }

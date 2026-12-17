@@ -41,6 +41,7 @@ private slots:
 private:
     QString buildSystemPrompt(const QString& sourceLanguage,
                               const QString& targetLanguage,
+                              const QString& translationStyle,
                               bool isWordMode) const;
     void processSseLine(const QByteArray& line);
     QString extractApiError(const QByteArray& rawBody) const;

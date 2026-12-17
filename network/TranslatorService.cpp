@@ -247,7 +247,11 @@ void TranslatorService::translate(const QString& text, bool bypassCache) {
     const QString targetLang = cfg.targetLanguage.trimmed().isEmpty()
                                    ? QStringLiteral("auto")
                                    : cfg.targetLanguage.trimmed();
-    const QString cacheKey = cfg.model + "|" + sourceLang + "->" + targetLang + "|" + trimmed;
+    const QString style = (cfg.translationStyle == QStringLiteral("spoken") ||
+                           cfg.translationStyle == QStringLiteral("written"))
+                              ? cfg.translationStyle
+                              : QStringLiteral("standard");
+    const QString cacheKey = cfg.model + "|" + sourceLang + "->" + targetLang + "|" + style + "|" + trimmed;
     if (!bypassCache && m_cache.contains(cacheKey)) {
         TranslationResult cachedResult = *m_cache.object(cacheKey);
         cachedResult.fromCache = true;
@@ -270,7 +274,7 @@ void TranslatorService::translate(const QString& text, bool bypassCache) {
     // 构造 OpenAI Chat Completions 请求体
     QJsonObject sysMsg;
     sysMsg["role"] = "system";
-    sysMsg["content"] = buildSystemPrompt(sourceLang, targetLang, m_currentIsWordMode);
+    sysMsg["content"] = buildSystemPrompt(sourceLang, targetLang, style, m_currentIsWordMode);
 
     QJsonObject userMsg;
     userMsg["role"] = "user";
@@ -391,6 +395,7 @@ void TranslatorService::onTimeout() {
 
 QString TranslatorService::buildSystemPrompt(const QString& sourceLanguage,
                                              const QString& targetLanguage,
+                                             const QString& translationStyle,
                                              bool isWordMode) const {
     const bool srcAuto = LanguageCatalog::isAuto(sourceLanguage);
     const bool dstAuto = LanguageCatalog::isAuto(targetLanguage);
@@ -430,11 +435,26 @@ QString TranslatorService::buildSystemPrompt(const QString& sourceLanguage,
             .arg(srcName, resolvedTarget);
     }
 
+    QString styleRule;
+    if (translationStyle == QStringLiteral("spoken")) {
+        styleRule = QStringLiteral(
+            "- 当前模式：【口语模式】——译文须自然地道、贴近母语者日常对话习惯，优先使用生动自然的口语表达与常见习语，避免生硬直译或刻板书面腔；词典模式下的释义与例句也优先体现日常口语用法。");
+    } else if (translationStyle == QStringLiteral("written")) {
+        styleRule = QStringLiteral(
+            "- 当前模式：【书面语模式】——译文须正式、严谨、精炼、得体，符合文章、商务、学术或正式文档表达规范，避免俚语、口语缩写或随意措辞；词典模式下的释义与例句也优先体现正式书面用法。");
+    } else {
+        styleRule = QStringLiteral(
+            "- 当前模式：【标准模式】——忠实原文语境与语气，译文自然准确、流畅易读。");
+    }
+
     if (isWordMode) {
         return QStringLiteral(R"(你是一个精准、高效的桌面划词词典助手。用户发来的是一个单词/词汇，请严格按照以下 XML 标签格式输出，禁止输出任何标签之外的解释、寒暄或 Markdown 代码块标记：
 
 语言规则：
 %1
+
+语体风格：
+%2
 
 输出格式（无音标或读音标注时省略 <phonetic> 标签）：
 <mode>word</mode>
@@ -447,7 +467,7 @@ QString TranslatorService::buildSystemPrompt(const QString& sourceLanguage,
 </definitions>
 <example_src>1条简短自然的源语言例句</example_src>
 <example_dst>该例句对应的目标语言译文</example_dst>)")
-            .arg(langRule);
+            .arg(langRule, styleRule);
     }
 
     return QStringLiteral(R"(你是一个精准、高效的桌面划词翻译助手。请将用户输入文本直接翻译为地道流畅的目标语言，严格仅输出以下 3 个 XML 标签，严禁输出音标、词性释义、例句或任何标签之外的解释、寒暄与 Markdown 代码块标记：
@@ -455,11 +475,14 @@ QString TranslatorService::buildSystemPrompt(const QString& sourceLanguage,
 语言规则：
 %1
 
+语体风格：
+%2
+
 输出格式：
 <mode>sentence</mode>
 <lang>源语言代码 → 目标语言代码（如 EN → JA、FR → DE、ES → KO、ZH → AR 等）</lang>
 <translation>地道流畅的目标语言完整译文</translation>)")
-        .arg(langRule);
+        .arg(langRule, styleRule);
 }
 
 void TranslatorService::processSseLine(const QByteArray& line) {

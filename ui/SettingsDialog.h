@@ -21,6 +21,7 @@ private:
     QSpinBox* m_timeoutSpin = nullptr;
     QComboBox* m_sourceLangCombo = nullptr;
     QComboBox* m_targetLangCombo = nullptr;
+    QComboBox* m_styleCombo = nullptr;
     QCheckBox* m_bubbleFirstCheck = nullptr;
     QLineEdit* m_blacklistEdit = nullptr;
     QCheckBox* m_autoStartCheck = nullptr;

@@ -2,7 +2,6 @@
 #include "../core/ConfigManager.h"
 #include "../core/LanguageCatalog.h"
 #include <QApplication>
-#include <utility>
 
 #include <QPainter>
 #include <QMessageBox>
@@ -24,7 +23,7 @@ TrayController::TrayController(QObject* parent) : QObject(parent) {
     connect(m_floatingButton, &QPushButton::clicked, this, &TrayController::onBubbleClicked);
     connect(m_popup, &TranslationPopup::openSettingsRequested, this, &TrayController::onOpenSettings);
     connect(&ConfigManager::instance(), &ConfigManager::configChanged,
-            this, &TrayController::syncLanguageMenus);
+            this, &TrayController::syncStyleMenu);
 
     m_selectionMonitor = new SelectionMonitor(this);
     m_selectionMonitor->setEnabled(ConfigManager::instance().config().enableCapture);
@@ -144,61 +143,31 @@ void TrayController::createTrayIcon()
     QAction* exitAction = new QAction("退出",m_menu);
     connect(exitAction,&QAction::triggered,this,&TrayController::onExit);
     m_menu->addAction(m_toggleAction);
-    m_menu->addSeparator();
 
-    // 源语言快捷子菜单
-    m_sourceLangMenu = m_menu->addMenu("源语言");
-    m_sourceLangGroup = new QActionGroup(m_sourceLangMenu);
-    m_sourceLangGroup->setExclusive(true);
-    for (const auto& lang : LanguageCatalog::sourceLanguages()) {
-        if (!lang.showInQuickMenu) continue;
-        QAction* act = m_sourceLangMenu->addAction(lang.displayName);
+    // 语体风格子菜单（标准 / 口语 / 书面语）
+    m_styleMenu = m_menu->addMenu("语体风格");
+    m_styleGroup = new QActionGroup(m_styleMenu);
+    m_styleGroup->setExclusive(true);
+    const QList<QPair<QString, QString>> styles = {
+        {QStringLiteral("standard"), QStringLiteral("标准 (默认)")},
+        {QStringLiteral("spoken"),   QStringLiteral("口语 (日常自然)")},
+        {QStringLiteral("written"),  QStringLiteral("书面语 (正式严谨)")},
+    };
+    for (const auto& item : styles) {
+        QAction* act = m_styleMenu->addAction(item.second);
         act->setCheckable(true);
-        act->setData(lang.code);
-        m_sourceLangGroup->addAction(act);
-        connect(act, &QAction::triggered, this, [code = lang.code]() {
+        act->setData(item.first);
+        m_styleGroup->addAction(act);
+        connect(act, &QAction::triggered, this, [styleCode = item.first]() {
             AppConfig cfg = ConfigManager::instance().config();
-            if (cfg.sourceLanguage != code) {
-                cfg.sourceLanguage = code;
+            if (cfg.translationStyle != styleCode) {
+                cfg.translationStyle = styleCode;
                 ConfigManager::instance().setConfig(cfg);
             }
         });
     }
-    m_sourceLangMenu->addSeparator();
-    QAction* moreSrcAction = m_sourceLangMenu->addAction("更多语言 / 自定义...");
-    connect(moreSrcAction, &QAction::triggered, this, &TrayController::onOpenSettings);
+    syncStyleMenu();
 
-    // 目标语言快捷子菜单
-    m_targetLangMenu = m_menu->addMenu("目标语言");
-    m_targetLangGroup = new QActionGroup(m_targetLangMenu);
-    m_targetLangGroup->setExclusive(true);
-    for (const auto& lang : LanguageCatalog::targetLanguages()) {
-        if (!lang.showInQuickMenu) continue;
-        QAction* act = m_targetLangMenu->addAction(lang.displayName);
-        act->setCheckable(true);
-        act->setData(lang.code);
-        m_targetLangGroup->addAction(act);
-        connect(act, &QAction::triggered, this, [code = lang.code]() {
-            AppConfig cfg = ConfigManager::instance().config();
-            if (cfg.targetLanguage != code) {
-                cfg.targetLanguage = code;
-                ConfigManager::instance().setConfig(cfg);
-            }
-        });
-    }
-    m_targetLangMenu->addSeparator();
-    QAction* moreDstAction = m_targetLangMenu->addAction("更多语言 / 自定义...");
-    connect(moreDstAction, &QAction::triggered, this, &TrayController::onOpenSettings);
-
-    QAction* swapLangAction = m_menu->addAction("互换源/目标语言");
-    connect(swapLangAction, &QAction::triggered, this, []() {
-        AppConfig cfg = ConfigManager::instance().config();
-        std::swap(cfg.sourceLanguage, cfg.targetLanguage);
-        ConfigManager::instance().setConfig(cfg);
-    });
-    syncLanguageMenus();
-
-    m_menu->addSeparator();
     m_menu->addAction(settingsAction);
     // QAction* testAction = m_menu->addAction("打开翻译测试窗口");
     // connect(testAction, &QAction::triggered, this, &TrayController::onOpenTestWindow);
@@ -213,20 +182,16 @@ QIcon TrayController::generateAppIcon(bool active)
     return QIcon(QStringLiteral(":/assets/aitranslator.ico"));
 }
 
-void TrayController::syncLanguageMenus()
+void TrayController::syncStyleMenu()
 {
     const AppConfig& cfg = ConfigManager::instance().config();
-    auto syncOne = [](QMenu* menu, QActionGroup* group, const QString& prefix, const QString& currentCode, bool isSource) {
-        if (!menu || !group) return;
-        for (QAction* act : group->actions()) {
-            const bool isCurrent = act->data().toString().compare(currentCode, Qt::CaseInsensitive) == 0;
-            act->setChecked(isCurrent);
+    if (m_styleMenu && m_styleGroup) {
+        for (QAction* act : m_styleGroup->actions()) {
+            act->setChecked(act->data().toString() == cfg.translationStyle);
         }
-        menu->setTitle(QStringLiteral("%1 (%2)").arg(prefix, LanguageCatalog::shortNameFor(currentCode, isSource)));
-    };
-
-    syncOne(m_sourceLangMenu, m_sourceLangGroup, QStringLiteral("源语言"), cfg.sourceLanguage, true);
-    syncOne(m_targetLangMenu, m_targetLangGroup, QStringLiteral("目标语言"), cfg.targetLanguage, false);
+        m_styleMenu->setTitle(
+            QStringLiteral("语体风格 (%1)").arg(LanguageCatalog::styleShortName(cfg.translationStyle)));
+    }
 }
 
 void TrayController::wakeUp() {

@@ -36,15 +36,13 @@ private slots:
 
 private:
     void createTrayIcon();
-    void syncLanguageMenus();
+    void syncStyleMenu();
     QIcon generateAppIcon(bool active);
 
     QSystemTrayIcon* m_trayIcon = nullptr;
     QMenu* m_menu = nullptr;
-    QMenu* m_sourceLangMenu = nullptr;
-    QMenu* m_targetLangMenu = nullptr;
-    QActionGroup* m_sourceLangGroup = nullptr;
-    QActionGroup* m_targetLangGroup = nullptr;
+    QMenu* m_styleMenu = nullptr;
+    QActionGroup* m_styleGroup = nullptr;
     QAction* m_toggleAction = nullptr;
 
     TestWindow* m_testWindow = nullptr;

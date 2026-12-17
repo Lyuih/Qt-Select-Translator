@@ -33,6 +33,12 @@ void ConfigManager::load()
     if (m_config.targetLanguage.isEmpty()) {
         m_config.targetLanguage = "auto";
     }
+    m_config.translationStyle = settings.value("translationStyle", m_config.translationStyle).toString().trimmed().toLower();
+    if (m_config.translationStyle != "standard" &&
+        m_config.translationStyle != "spoken" &&
+        m_config.translationStyle != "written") {
+        m_config.translationStyle = "standard";
+    }
 
     if (settings.contains("processBlacklist")) {
         QString raw = settings.value("processBlacklist").toString();
@@ -70,6 +76,7 @@ void ConfigManager::save()
     settings.setValue("showBubbleFirst", m_config.showBubbleFirst);
     settings.setValue("sourceLanguage", m_config.sourceLanguage);
     settings.setValue("targetLanguage", m_config.targetLanguage);
+    settings.setValue("translationStyle", m_config.translationStyle);
     settings.setValue("processBlacklist", m_config.processBlacklist.join(", "));
     settings.endGroup();
 

@@ -190,4 +190,24 @@ public:
         }
         return tag.trimmed();
     }
+
+    static QString styleDisplayName(const QString& style) {
+        if (style == QStringLiteral("spoken")) {
+            return QStringLiteral("口语 (日常自然)");
+        }
+        if (style == QStringLiteral("written")) {
+            return QStringLiteral("书面语 (正式严谨)");
+        }
+        return QStringLiteral("标准 (默认)");
+    }
+
+    static QString styleShortName(const QString& style) {
+        if (style == QStringLiteral("spoken")) {
+            return QStringLiteral("口语");
+        }
+        if (style == QStringLiteral("written")) {
+            return QStringLiteral("书面语");
+        }
+        return QStringLiteral("标准");
+    }
 };
