@@ -36,7 +36,8 @@ void ConfigManager::load()
     m_config.translationStyle = settings.value("translationStyle", m_config.translationStyle).toString().trimmed().toLower();
     if (m_config.translationStyle != "standard" &&
         m_config.translationStyle != "spoken" &&
-        m_config.translationStyle != "written") {
+        m_config.translationStyle != "written" &&
+        m_config.translationStyle != "social") {
         m_config.translationStyle = "standard";
     }
 

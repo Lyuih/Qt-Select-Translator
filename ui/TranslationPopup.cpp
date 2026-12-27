@@ -15,16 +15,36 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
+#include <QScrollBar>
+#include <QTextBlockFormat>
+#include <QTextCursor>
 #include <QTimer>
+#include <QWheelEvent>
+#include <QtMath>
 
 namespace {
 
-QString formatRichText(const QString& plain, double lineHeight = 1.55) {
-    QString escaped = plain.toHtmlEscaped();
-    escaped.replace('\n', QStringLiteral("<br>"));
-    return QStringLiteral("<div style=\"line-height:%1;\">%2</div>")
-        .arg(lineHeight, 0, 'f', 2)
-        .arg(escaped);
+// 仅在自身内容超出高度需要滚动时消费滚轮事件，短内容/词典模式下透传给外层 QScrollArea
+class PassiveTextEdit : public QTextEdit {
+public:
+    explicit PassiveTextEdit(QWidget* parent = nullptr) : QTextEdit(parent) {}
+
+protected:
+    void wheelEvent(QWheelEvent* event) override {
+        if (verticalScrollBar() && verticalScrollBar()->maximum() > 0) {
+            QTextEdit::wheelEvent(event);
+        } else {
+            event->ignore();
+        }
+    }
+};
+
+void applyTranslationBlockFormat(QTextEdit* edit) {
+    QTextCursor cursor(edit->document());
+    cursor.select(QTextCursor::Document);
+    QTextBlockFormat fmt;
+    fmt.setLineHeight(155, QTextBlockFormat::ProportionalHeight);
+    cursor.mergeBlockFormat(fmt);
 }
 
 QFrame* createDivider(QWidget* parent) {
@@ -58,13 +78,13 @@ TranslationPopup::TranslationPopup(QWidget* parent) : QWidget(parent) {
     connect(m_translator, &TranslatorService::translationFinished, this, [this](const TranslationResult& result) {
         m_currentResult = result;
         renderResult(result);
-        setStatus(StatusState::Done, result.fromCache ? QStringLiteral("已完成 · 缓存") : QStringLiteral("已完成"));
+        setStatus(StatusState::Done, result.fromCache ? QStringLiteral("已缓存") : QStringLiteral("已完成"));
         m_copyBtn->setEnabled(!result.primaryText().isEmpty());
     });
 
     connect(m_translator, &TranslatorService::translationError, this, [this](const QString& err) {
         m_loadingLabel->hide();
-        m_translationLabel->hide();
+        m_translationEdit->hide();
         m_phoneticLabel->hide();
         m_defsContainer->hide();
         m_exampleCard->hide();
@@ -84,7 +104,7 @@ void TranslationPopup::setupUi() {
 
     m_card = new QWidget(this);
     m_card->setObjectName(QStringLiteral("PopupCard"));
-    m_card->setFixedWidth(420);
+    m_card->setFixedWidth(440);
 
     auto* cardLayout = new QVBoxLayout(m_card);
     cardLayout->setContentsMargins(0, 0, 0, 0);
@@ -176,14 +196,19 @@ void TranslationPopup::setupUi() {
     m_errorBanner->hide();
     bodyLayout->addWidget(m_errorBanner);
 
-    // 3.3 主译文区
-    m_translationLabel = new QLabel(m_bodyWidget);
-    m_translationLabel->setObjectName(QStringLiteral("TranslationLabel"));
-    m_translationLabel->setWordWrap(true);
-    m_translationLabel->setTextFormat(Qt::RichText);
-    m_translationLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_translationLabel->hide();
-    bodyLayout->addWidget(m_translationLabel);
+    // 3.3 主译文区（增量追加的 QTextEdit，避免长文本流式更新时 RichText QLabel 反复全量重排卡死）
+    m_translationEdit = new PassiveTextEdit(m_bodyWidget);
+    m_translationEdit->setObjectName(QStringLiteral("TranslationEdit"));
+    m_translationEdit->setReadOnly(true);
+    m_translationEdit->setFrameShape(QFrame::NoFrame);
+    m_translationEdit->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_translationEdit->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    m_translationEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_translationEdit->viewport()->setAutoFillBackground(false);
+    m_translationEdit->document()->setDocumentMargin(0);
+    applyTranslationBlockFormat(m_translationEdit);
+    m_translationEdit->hide();
+    bodyLayout->addWidget(m_translationEdit);
 
     // 3.4 音标胶囊（仅单词模式有音标时显示）
     auto* phoneticRow = new QHBoxLayout();
@@ -259,7 +284,7 @@ void TranslationPopup::setupUi() {
     m_statusLabel = new QLabel(QStringLiteral("就绪"), footerWidget);
     m_statusLabel->setObjectName(QStringLiteral("StatusLabel"));
 
-    // 标准 / 口语 / 书面语 一键切换胶囊
+    // 标准 / 口语 / 书面 / 社媒 一键切换胶囊
     auto* styleSegment = new QWidget(footerWidget);
     styleSegment->setObjectName(QStringLiteral("StyleSegment"));
     auto* styleSegLayout = new QHBoxLayout(styleSegment);
@@ -284,9 +309,16 @@ void TranslationPopup::setupUi() {
     m_writtenBtn->setCursor(Qt::PointingHandCursor);
     m_writtenBtn->setToolTip(QStringLiteral("书面语模式：正式严谨规范表达"));
 
+    m_socialBtn = new QPushButton(QStringLiteral("社媒"), styleSegment);
+    m_socialBtn->setObjectName(QStringLiteral("StyleSegBtn"));
+    m_socialBtn->setCheckable(true);
+    m_socialBtn->setCursor(Qt::PointingHandCursor);
+    m_socialBtn->setToolTip(QStringLiteral("社媒母语模式：适配 X / TikTok / YouTube，去翻译腔"));
+
     styleSegLayout->addWidget(m_standardBtn);
     styleSegLayout->addWidget(m_spokenBtn);
     styleSegLayout->addWidget(m_writtenBtn);
+    styleSegLayout->addWidget(m_socialBtn);
     syncStyleButtons();
 
     m_retryBtn = new QPushButton(QStringLiteral("重试"), footerWidget);
@@ -381,9 +413,13 @@ void TranslationPopup::setupUi() {
             padding: 9px 11px;
             font-size: 12.5px;
         }
-        QLabel#TranslationLabel {
+        QTextEdit#TranslationEdit {
+            background: transparent;
+            border: none;
             color: #111827;
             font-size: 15px;
+            selection-background-color: #BFDBFE;
+            selection-color: #0F172A;
         }
         QLabel#PhoneticBadge {
             background-color: #F1F5F9;
@@ -514,6 +550,7 @@ void TranslationPopup::setupUi() {
     connect(m_standardBtn, &QPushButton::clicked, this, [this]() { onStyleSelected(QStringLiteral("standard")); });
     connect(m_spokenBtn, &QPushButton::clicked, this, [this]() { onStyleSelected(QStringLiteral("spoken")); });
     connect(m_writtenBtn, &QPushButton::clicked, this, [this]() { onStyleSelected(QStringLiteral("written")); });
+    connect(m_socialBtn, &QPushButton::clicked, this, [this]() { onStyleSelected(QStringLiteral("social")); });
     connect(m_pinBtn, &QPushButton::toggled, this, &TranslationPopup::onPinToggled);
     connect(m_closeBtn, &QPushButton::clicked, this, &QWidget::hide);
     connect(m_retryBtn, &QPushButton::clicked, this, &TranslationPopup::onRetryClicked);
@@ -528,13 +565,19 @@ void TranslationPopup::setupUi() {
 
 void TranslationPopup::resetContentForLoading() {
     m_currentResult = TranslationResult{};
+    m_renderedTranslation.clear();
     m_detectedSrcTag.clear();
     m_detectedDstTag.clear();
     m_lastDefsSignature.clear();
+    m_lastTranslationHeight = -1;
+    m_lastScrollHeight = -1;
+    m_lastCardHeight = -1;
 
     updateLangButtons();
     m_errorBanner->hide();
-    m_translationLabel->hide();
+    m_translationEdit->clear();
+    applyTranslationBlockFormat(m_translationEdit);
+    m_translationEdit->hide();
     m_phoneticLabel->hide();
     m_defsContainer->hide();
     m_exampleCard->hide();
@@ -544,8 +587,53 @@ void TranslationPopup::resetContentForLoading() {
     updatePopupHeight();
 }
 
+bool TranslationPopup::updateTranslationText(const QString& text) {
+    const bool wasHidden = m_translationEdit->isHidden();
+    if (wasHidden) {
+        m_translationEdit->show();
+    }
+
+    if (text != m_renderedTranslation) {
+        constexpr qreal kDefaultTextWidth = 402.0;
+        if (m_translationEdit->document()->textWidth() <= 0) {
+            m_translationEdit->document()->setTextWidth(kDefaultTextWidth);
+        }
+
+        if (!m_renderedTranslation.isEmpty() && text.startsWith(m_renderedTranslation)) {
+            // 增量追加尾部新片段：O(Δ)，长文本流式渲染不再全量重构文档
+            const QString delta = text.mid(m_renderedTranslation.size());
+            QTextCursor cursor(m_translationEdit->document());
+            cursor.movePosition(QTextCursor::End);
+            cursor.insertText(delta);
+        } else {
+            m_translationEdit->setPlainText(text);
+            applyTranslationBlockFormat(m_translationEdit);
+        }
+        m_renderedTranslation = text;
+    }
+
+    // 高度已达到封顶（260px）后，由 QTextEdit 自身滚动条承接后续长文本，不再触发布局/窗口重算
+    constexpr int kMaxEditHeight = 260;
+    if (!wasHidden && m_lastTranslationHeight >= kMaxEditHeight) {
+        return false;
+    }
+
+    const int docH = qCeil(m_translationEdit->document()->size().height()) + 4;
+    const int clampedH = qBound(26, docH, kMaxEditHeight);
+    if (clampedH != m_lastTranslationHeight || wasHidden) {
+        m_lastTranslationHeight = clampedH;
+        m_translationEdit->setFixedHeight(clampedH);
+        return true;
+    }
+    return false;
+}
+
 void TranslationPopup::renderResult(const TranslationResult& result) {
-    m_errorBanner->hide();
+    bool layoutChanged = false;
+    if (!m_errorBanner->isHidden()) {
+        m_errorBanner->hide();
+        layoutChanged = true;
+    }
 
     if (!result.langPair.isEmpty()) {
         updateLangButtons(result.langPair);
@@ -553,45 +641,67 @@ void TranslationPopup::renderResult(const TranslationResult& result) {
 
     const QString primary = result.primaryText();
     if (!primary.isEmpty()) {
-        m_loadingLabel->hide();
-        m_translationLabel->setText(formatRichText(primary, 1.55));
-        m_translationLabel->show();
+        if (!m_loadingLabel->isHidden()) {
+            m_loadingLabel->hide();
+            layoutChanged = true;
+        }
+        if (updateTranslationText(primary)) {
+            layoutChanged = true;
+        }
     }
 
     if (!result.phonetic.isEmpty()) {
-        m_phoneticLabel->setText(result.phonetic);
-        m_phoneticLabel->show();
-    } else {
+        if (m_phoneticLabel->isHidden() || m_phoneticLabel->text() != result.phonetic) {
+            m_phoneticLabel->setText(result.phonetic);
+            m_phoneticLabel->show();
+            layoutChanged = true;
+        }
+    } else if (!m_phoneticLabel->isHidden()) {
         m_phoneticLabel->hide();
+        layoutChanged = true;
     }
 
     if (!result.definitions.isEmpty()) {
-        rebuildDefinitions(result.definitions);
-        m_defsContainer->show();
-    } else {
+        const bool defsChanged = rebuildDefinitions(result.definitions);
+        if (m_defsContainer->isHidden() || defsChanged) {
+            m_defsContainer->show();
+            layoutChanged = true;
+        }
+    } else if (!m_defsContainer->isHidden()) {
         m_defsContainer->hide();
+        layoutChanged = true;
     }
 
     if (!result.exampleSrc.isEmpty() || !result.exampleDst.isEmpty()) {
-        m_exampleSrcLabel->setVisible(!result.exampleSrc.isEmpty());
-        m_exampleSrcLabel->setText(result.exampleSrc);
-        m_exampleDstLabel->setVisible(!result.exampleDst.isEmpty());
-        m_exampleDstLabel->setText(result.exampleDst);
-        m_exampleCard->show();
-    } else {
+        const bool srcVis = !result.exampleSrc.isEmpty();
+        const bool dstVis = !result.exampleDst.isEmpty();
+        if (m_exampleCard->isHidden() ||
+            m_exampleSrcLabel->text() != result.exampleSrc ||
+            m_exampleDstLabel->text() != result.exampleDst) {
+            m_exampleSrcLabel->setVisible(srcVis);
+            m_exampleSrcLabel->setText(result.exampleSrc);
+            m_exampleDstLabel->setVisible(dstVis);
+            m_exampleDstLabel->setText(result.exampleDst);
+            m_exampleCard->show();
+            layoutChanged = true;
+        }
+    } else if (!m_exampleCard->isHidden()) {
         m_exampleCard->hide();
+        layoutChanged = true;
     }
 
-    updatePopupHeight();
+    if (layoutChanged) {
+        updatePopupHeight();
+    }
 }
 
-void TranslationPopup::rebuildDefinitions(const QList<DefinitionItem>& definitions) {
+bool TranslationPopup::rebuildDefinitions(const QList<DefinitionItem>& definitions) {
     QString sig;
     for (const auto& item : definitions) {
         sig += item.pos + '|' + item.meaning + '\n';
     }
     if (sig == m_lastDefsSignature) {
-        return;
+        return false;
     }
     m_lastDefsSignature = sig;
 
@@ -623,6 +733,7 @@ void TranslationPopup::rebuildDefinitions(const QList<DefinitionItem>& definitio
 
         m_defsListLayout->addWidget(rowWidget);
     }
+    return true;
 }
 
 void TranslationPopup::setStatus(StatusState state, const QString& text) {
@@ -672,14 +783,16 @@ void TranslationPopup::updatePopupHeight() {
     const int cardHeight = m_card->layout()
                                ? m_card->layout()->totalHeightForWidth(m_card->width())
                                : m_card->sizeHint().height();
-    m_card->setFixedHeight(cardHeight);
-
-    const QSize targetSize(m_card->width() + 24, cardHeight + 24);
-    if (size() != targetSize) {
-        setFixedSize(targetSize);
+    if (cardHeight != m_lastCardHeight) {
+        m_lastCardHeight = cardHeight;
+        m_card->setFixedHeight(cardHeight);
+        const QSize targetSize(m_card->width() + 24, cardHeight + 24);
+        if (size() != targetSize) {
+            setFixedSize(targetSize);
+        }
+        m_card->update();
+        update();
     }
-    m_card->update();
-    update();
 }
 
 void TranslationPopup::paintEvent(QPaintEvent* event) {
@@ -704,14 +817,21 @@ void TranslationPopup::paintEvent(QPaintEvent* event) {
 void TranslationPopup::translateAndShow(const QString& text, const QPoint& anchorPos) {
     m_currentSourceText = text;
 
-    QString preview = text;
+    // 仅截取前 300 字符做单行预览，避免超长文本全量 replace/simplified 耗时
+    QString preview = text.left(300);
     preview.replace('\r', ' ').replace('\n', ' ');
     preview = preview.simplified();
-    if (preview.length() > 90) {
+    if (preview.length() > 90 || text.length() > 300) {
         preview = preview.left(90) + QStringLiteral("...");
     }
     m_sourceLabel->setText(preview);
-    m_sourceLabel->setToolTip(text);
+
+    // 限制悬浮 Tooltip 长度，防止超长文本悬停时卡顿
+    if (text.length() > 600) {
+        m_sourceLabel->setToolTip(text.left(600) + QStringLiteral("..."));
+    } else {
+        m_sourceLabel->setToolTip(text);
+    }
 
     resetContentForLoading();
 
@@ -919,13 +1039,15 @@ void TranslationPopup::showLanguageMenu(bool isSource, QPushButton* anchorBtn) {
 }
 
 void TranslationPopup::syncStyleButtons() {
-    if (!m_standardBtn || !m_spokenBtn || !m_writtenBtn) return;
+    if (!m_standardBtn || !m_spokenBtn || !m_writtenBtn || !m_socialBtn) return;
     const QString style = ConfigManager::instance().config().translationStyle;
     const bool isSpoken = (style == QStringLiteral("spoken"));
     const bool isWritten = (style == QStringLiteral("written"));
-    m_standardBtn->setChecked(!isSpoken && !isWritten);
+    const bool isSocial = (style == QStringLiteral("social"));
+    m_standardBtn->setChecked(!isSpoken && !isWritten && !isSocial);
     m_spokenBtn->setChecked(isSpoken);
     m_writtenBtn->setChecked(isWritten);
+    m_socialBtn->setChecked(isSocial);
 }
 
 void TranslationPopup::onStyleSelected(const QString& style) {

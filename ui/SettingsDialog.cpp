@@ -122,6 +122,7 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     m_styleCombo->addItem(QStringLiteral("标准 (默认)"), QStringLiteral("standard"));
     m_styleCombo->addItem(QStringLiteral("口语 (日常自然)"), QStringLiteral("spoken"));
     m_styleCombo->addItem(QStringLiteral("书面语 (正式严谨)"), QStringLiteral("written"));
+    m_styleCombo->addItem(QStringLiteral("社媒 (X/TikTok/YouTube 母语风)"), QStringLiteral("social"));
     const int styleIdx = m_styleCombo->findData(cfg.translationStyle);
     m_styleCombo->setCurrentIndex(styleIdx >= 0 ? styleIdx : 0);
 

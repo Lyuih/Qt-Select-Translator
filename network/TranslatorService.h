@@ -37,24 +37,28 @@ private slots:
     void onReadyRead();
     void onReplyFinished();
     void onTimeout();
+    void onStreamEmitTimeout();
 
 private:
     QString buildSystemPrompt(const QString& sourceLanguage,
                               const QString& targetLanguage,
                               const QString& translationStyle,
                               bool isWordMode) const;
-    void processSseLine(const QByteArray& line);
+    bool processSseLine(const QByteArray& line);
     QString extractApiError(const QByteArray& rawBody) const;
 
     QNetworkAccessManager* m_networkManager = nullptr;
     QNetworkReply* m_currentReply = nullptr;
     QTimer* m_timeoutTimer = nullptr;
+    QTimer* m_streamEmitTimer = nullptr;
 
     QByteArray m_sseBuffer;        // SSE 行缓冲
     QString m_accumulatedText;     // 积累的完整原始输出
     bool m_isCanceling = false;
     bool m_currentIsWordMode = false;
+    bool m_hasEmittedFirstUpdate = false;
+    quint64 m_requestSeq = 0;
 
-    QCache<QString, TranslationResult> m_cache;
+    QCache<QString, TranslationResult> m_cache; // 按 KB 计费，上限 2048 KB (2 MB)
     QString m_currentCacheKey;
 };

@@ -144,7 +144,7 @@ void TrayController::createTrayIcon()
     connect(exitAction,&QAction::triggered,this,&TrayController::onExit);
     m_menu->addAction(m_toggleAction);
 
-    // 语体风格子菜单（标准 / 口语 / 书面语）
+    // 语体风格子菜单（标准 / 口语 / 书面语 / 社媒）
     m_styleMenu = m_menu->addMenu("语体风格");
     m_styleGroup = new QActionGroup(m_styleMenu);
     m_styleGroup->setExclusive(true);
@@ -152,6 +152,7 @@ void TrayController::createTrayIcon()
         {QStringLiteral("standard"), QStringLiteral("标准 (默认)")},
         {QStringLiteral("spoken"),   QStringLiteral("口语 (日常自然)")},
         {QStringLiteral("written"),  QStringLiteral("书面语 (正式严谨)")},
+        {QStringLiteral("social"),   QStringLiteral("社媒 (X/TikTok/YouTube 母语风)")},
     };
     for (const auto& item : styles) {
         QAction* act = m_styleMenu->addAction(item.second);

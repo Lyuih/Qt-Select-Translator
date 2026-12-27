@@ -28,7 +28,11 @@ QString stripTrailingPartialTag(const QString& text) {
     return text;
 }
 
-QString extractTagContent(const QString& raw, const QString& tagName, bool isFinal, bool* foundOpen = nullptr) {
+QString extractTagContent(const QString& raw,
+                          const QString& tagName,
+                          bool isFinal,
+                          bool* foundOpen = nullptr,
+                          bool checkNextKnownTag = true) {
     const QString openTag = QStringLiteral("<%1>").arg(tagName);
     const QString closeTag = QStringLiteral("</%1>").arg(tagName);
 
@@ -45,17 +49,20 @@ QString extractTagContent(const QString& raw, const QString& tagName, bool isFin
         return raw.mid(contentStart, closeIdx - contentStart).trimmed();
     }
 
-    // 仍在流式输出该标签内容，防止下一个标签的开头或半截结束标签混入
+    // 仍在流式输出该标签内容，仅在出现 '<' 时才做尾部半截标签/后续标签检测，避免长文本全量正则扫描
     QString partial = raw.mid(contentStart);
-    if (!isFinal) {
-        partial = stripTrailingPartialTag(partial);
-    }
-    // 防止模型忘记写闭合标签时把后续已知标签一起吞进去
-    static const QRegularExpression nextKnownTagRe(
-        QStringLiteral("<(mode|lang|phonetic|translation|definitions|example_src|example_dst)>"));
-    const auto match = nextKnownTagRe.match(partial);
-    if (match.hasMatch()) {
-        partial = partial.left(match.capturedStart());
+    if (partial.contains('<')) {
+        if (!isFinal) {
+            partial = stripTrailingPartialTag(partial);
+        }
+        if (checkNextKnownTag && partial.contains('<')) {
+            static const QRegularExpression nextKnownTagRe(
+                QStringLiteral("<(mode|lang|phonetic|translation|definitions|example_src|example_dst)>"));
+            const auto match = nextKnownTagRe.match(partial);
+            if (match.hasMatch()) {
+                partial = partial.left(match.capturedStart());
+            }
+        }
     }
     return partial.trimmed();
 }
@@ -95,12 +102,17 @@ QList<DefinitionItem> parseDefinitions(const QString& rawDefs) {
 } // namespace
 
 TranslatorService::TranslatorService(QObject* parent)
-    : QObject(parent), m_cache(100) {
+    : QObject(parent), m_cache(2048) { // 缓存容量上限 2048 KB (2 MB)，LRU 自动淘汰
     m_networkManager = new QNetworkAccessManager(this);
 
     m_timeoutTimer = new QTimer(this);
     m_timeoutTimer->setSingleShot(true);
     connect(m_timeoutTimer, &QTimer::timeout, this, &TranslatorService::onTimeout);
+
+    m_streamEmitTimer = new QTimer(this);
+    m_streamEmitTimer->setSingleShot(true);
+    m_streamEmitTimer->setInterval(40);
+    connect(m_streamEmitTimer, &QTimer::timeout, this, &TranslatorService::onStreamEmitTimeout);
 }
 
 TranslatorService::~TranslatorService() {
@@ -198,7 +210,7 @@ TranslationResult TranslatorService::parseStructuredText(const QString& rawText,
         }
     }
 
-    res.translation = extractTagContent(cleaned, QStringLiteral("translation"), isFinal, &openFlag);
+    res.translation = extractTagContent(cleaned, QStringLiteral("translation"), isFinal, &openFlag, allowWordDetails);
     anyTag |= openFlag;
 
     if (allowWordDetails) {
@@ -248,26 +260,34 @@ void TranslatorService::translate(const QString& text, bool bypassCache) {
                                    ? QStringLiteral("auto")
                                    : cfg.targetLanguage.trimmed();
     const QString style = (cfg.translationStyle == QStringLiteral("spoken") ||
-                           cfg.translationStyle == QStringLiteral("written"))
+                           cfg.translationStyle == QStringLiteral("written") ||
+                           cfg.translationStyle == QStringLiteral("social"))
                               ? cfg.translationStyle
                               : QStringLiteral("standard");
     const QString cacheKey = cfg.model + "|" + sourceLang + "->" + targetLang + "|" + style + "|" + trimmed;
-    if (!bypassCache && m_cache.contains(cacheKey)) {
-        TranslationResult cachedResult = *m_cache.object(cacheKey);
-        cachedResult.fromCache = true;
-        cancel();
-        // 异步触发信号，保持与真实网络请求一致的时序
-        QTimer::singleShot(0, this, [this, cachedResult]() {
-            emit translationStarted();
-            emit translationUpdated(cachedResult);
-            emit translationFinished(cachedResult);
-        });
-        return;
+    if (!bypassCache) {
+        if (const TranslationResult* cached = m_cache.object(cacheKey)) {
+            TranslationResult cachedResult = *cached;
+            cachedResult.fromCache = true;
+            cancel();
+            const quint64 seq = m_requestSeq;
+            // 异步触发信号，保持与真实网络请求一致的时序；若期间被 cancel/新请求打断则丢弃
+            QTimer::singleShot(0, this, [this, seq, cachedResult]() {
+                if (seq != m_requestSeq) {
+                    return;
+                }
+                emit translationStarted();
+                emit translationUpdated(cachedResult);
+                emit translationFinished(cachedResult);
+            });
+            return;
+        }
     }
 
     // 取消上一次尚未结束的请求
     cancel();
     m_isCanceling = false;
+    m_hasEmittedFirstUpdate = false;
     m_currentCacheKey = cacheKey;
     m_currentIsWordMode = isSingleWordQuery(trimmed);
 
@@ -288,7 +308,14 @@ void TranslatorService::translate(const QString& text, bool bypassCache) {
     payload["model"] = cfg.model;
     payload["messages"] = messages;
     payload["stream"] = true;
-    payload["temperature"] = 0.2;
+    // 社媒母语模式适度提高温度，让意译和母语表达更自然鲜活、去机械感
+    if (style == QStringLiteral("social")) {
+        payload["temperature"] = 0.6;
+    } else if (style == QStringLiteral("spoken")) {
+        payload["temperature"] = 0.35;
+    } else {
+        payload["temperature"] = 0.2;
+    }
 
     QNetworkRequest request{QUrl(cfg.apiBaseUrl)};
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -306,15 +333,21 @@ void TranslatorService::translate(const QString& text, bool bypassCache) {
 }
 
 void TranslatorService::cancel() {
+    ++m_requestSeq;
     m_timeoutTimer->stop();
+    m_streamEmitTimer->stop();
     if (m_currentReply) {
-        m_isCanceling = true;
-        m_currentReply->abort();
-        m_currentReply->deleteLater();
+        QNetworkReply* reply = m_currentReply;
         m_currentReply = nullptr;
+        m_isCanceling = true;
+        // 先断开信号再 abort，防止 abort() 同步触发 onReplyFinished 导致空指针或二次释放
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
     }
     m_sseBuffer.clear();
     m_accumulatedText.clear();
+    m_hasEmittedFirstUpdate = false;
 }
 
 bool TranslatorService::isTranslating() const {
@@ -334,23 +367,47 @@ void TranslatorService::onReadyRead() {
         return;
     }
 
-    // 按行切分 SSE 数据流
+    // 按行切分 SSE 数据流（单次批量消费缓冲，避免每行都做 O(N) 前端移除和全量重解析）
+    int offset = 0;
+    bool hasNewChunk = false;
     for (;;) {
-        const int newlineIdx = m_sseBuffer.indexOf('\n');
+        const int newlineIdx = m_sseBuffer.indexOf('\n', offset);
         if (newlineIdx == -1) {
             break;
         }
-        const QByteArray line = m_sseBuffer.left(newlineIdx).trimmed();
-        m_sseBuffer.remove(0, newlineIdx + 1);
+        const QByteArray line = m_sseBuffer.mid(offset, newlineIdx - offset).trimmed();
+        offset = newlineIdx + 1;
 
         if (!line.isEmpty()) {
-            processSseLine(line);
+            if (processSseLine(line)) {
+                hasNewChunk = true;
+            }
+        }
+    }
+    if (offset > 0) {
+        m_sseBuffer.remove(0, offset);
+    }
+
+    if (hasNewChunk) {
+        if (!m_hasEmittedFirstUpdate) {
+            m_hasEmittedFirstUpdate = true;
+            emit translationUpdated(parseStructuredText(m_accumulatedText, false, m_currentIsWordMode));
+        } else if (!m_streamEmitTimer->isActive()) {
+            m_streamEmitTimer->start();
         }
     }
 }
 
+void TranslatorService::onStreamEmitTimeout() {
+    if (!m_currentReply || m_isCanceling || m_accumulatedText.isEmpty()) {
+        return;
+    }
+    emit translationUpdated(parseStructuredText(m_accumulatedText, false, m_currentIsWordMode));
+}
+
 void TranslatorService::onReplyFinished() {
     m_timeoutTimer->stop();
+    m_streamEmitTimer->stop();
     QNetworkReply* reply = m_currentReply;
     m_currentReply = nullptr;
     if (!reply) return;
@@ -381,7 +438,17 @@ void TranslatorService::onReplyFinished() {
 
     TranslationResult finalResult = parseStructuredText(m_accumulatedText, true, m_currentIsWordMode);
     if (!finalResult.primaryText().isEmpty() && !m_currentCacheKey.isEmpty()) {
-        m_cache.insert(m_currentCacheKey, new TranslationResult(finalResult));
+        // 估算该条缓存的内存占用（KB）；单条超过 64 KB 的超长文档不入缓存，避免顶掉大量常用词条
+        qsizetype totalChars = m_currentCacheKey.size() + finalResult.translation.size() +
+                               finalResult.rawFallback.size() + finalResult.phonetic.size() +
+                               finalResult.exampleSrc.size() + finalResult.exampleDst.size();
+        for (const auto& def : finalResult.definitions) {
+            totalChars += def.pos.size() + def.meaning.size();
+        }
+        const int costKb = qMax(1, static_cast<int>((totalChars * 2 + 1023) / 1024));
+        if (costKb <= 64) {
+            m_cache.insert(m_currentCacheKey, new TranslationResult(finalResult), costKb);
+        }
     }
     emit translationFinished(finalResult);
 }
@@ -442,6 +509,13 @@ QString TranslatorService::buildSystemPrompt(const QString& sourceLanguage,
     } else if (translationStyle == QStringLiteral("written")) {
         styleRule = QStringLiteral(
             "- 当前模式：【书面语模式】——译文须正式、严谨、精炼、得体，符合文章、商务、学术或正式文档表达规范，避免俚语、口语缩写或随意措辞；词典模式下的释义与例句也优先体现正式书面用法。");
+    } else if (translationStyle == QStringLiteral("social")) {
+        styleRule = QStringLiteral(
+            "- 当前模式：【社媒母语模式（面向 X / TikTok / YouTube）】——请像目标语言原生博主或真实网友一样表达，彻底去除翻译腔与教科书感：\n"
+            "  1. 意译优先：先抓准原文的情绪、态度、吐槽点或核心观点，再按母语者在 X/TikTok/YouTube 发帖、评论、写标题或口播的真实思维方式重写，严禁逐字直译原文句式。\n"
+            "  2. 节奏与网感：善用短句、自然缩略（如英语的 don't / it's / gonna / kinda 等）和地道口语转折，保持精炼有抓力；根据原语气自然带出幽默、赞叹、共鸣或锐评感，克制自然，切忌生硬堆砌尴尬过时的俚语。\n"
+            "  3. 保留社媒要素：若原文带有 #话题标签、@提及 或 Emoji，自然保留并本土化适配。\n"
+            "  4. 词典模式下：优先解释该词在海外社媒语境中的高频真实含义，并给出像 X/TikTok/YouTube 真实帖文或评论一样的例句。");
     } else {
         styleRule = QStringLiteral(
             "- 当前模式：【标准模式】——忠实原文语境与语气，译文自然准确、流畅易读。");
@@ -485,25 +559,25 @@ QString TranslatorService::buildSystemPrompt(const QString& sourceLanguage,
         .arg(langRule, styleRule);
 }
 
-void TranslatorService::processSseLine(const QByteArray& line) {
+bool TranslatorService::processSseLine(const QByteArray& line) {
     if (!line.startsWith("data:")) {
-        return;
+        return false;
     }
     const QByteArray jsonBytes = line.mid(5).trimmed();
     if (jsonBytes == "[DONE]") {
-        return;
+        return false;
     }
 
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         qWarning() << "[Translator] SSE JSON parse error:" << parseError.errorString() << jsonBytes;
-        return;
+        return false;
     }
 
     const QJsonObject root = doc.object();
     const QJsonArray choices = root["choices"].toArray();
-    if (choices.isEmpty()) return;
+    if (choices.isEmpty()) return false;
 
     const QJsonObject delta = choices[0].toObject()["delta"].toObject();
     if (delta.contains("content") && delta["content"].isString()) {
@@ -511,9 +585,10 @@ void TranslatorService::processSseLine(const QByteArray& line) {
         if (!chunk.isEmpty()) {
             m_accumulatedText.append(chunk);
             emit translationDelta(chunk);
-            emit translationUpdated(parseStructuredText(m_accumulatedText, false, m_currentIsWordMode));
+            return true;
         }
     }
+    return false;
 }
 
 QString TranslatorService::extractApiError(const QByteArray& rawBody) const {

@@ -4,6 +4,7 @@
 #include <QPoint>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTextEdit>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -50,7 +51,8 @@ private:
 
     void setupUi();
     void renderResult(const TranslationResult& result);
-    void rebuildDefinitions(const QList<DefinitionItem>& definitions);
+    bool updateTranslationText(const QString& text);
+    bool rebuildDefinitions(const QList<DefinitionItem>& definitions);
     void setStatus(StatusState state, const QString& text);
     void updatePopupHeight();
     void updateLangButtons(const QString& detectedPair = QString());
@@ -69,7 +71,7 @@ private:
     QWidget* m_bodyWidget = nullptr;
     QLabel* m_loadingLabel = nullptr;
     QLabel* m_errorBanner = nullptr;
-    QLabel* m_translationLabel = nullptr;
+    QTextEdit* m_translationEdit = nullptr;
     QLabel* m_phoneticLabel = nullptr;
 
     QWidget* m_defsContainer = nullptr;
@@ -87,12 +89,14 @@ private:
     QPushButton* m_standardBtn = nullptr;
     QPushButton* m_spokenBtn = nullptr;
     QPushButton* m_writtenBtn = nullptr;
+    QPushButton* m_socialBtn = nullptr;
     QPushButton* m_retryBtn = nullptr;
     QPushButton* m_copyBtn = nullptr;
     QPushButton* m_closeBtn = nullptr;
 
     TranslatorService* m_translator = nullptr;
     QString m_currentSourceText;
+    QString m_renderedTranslation;
     QString m_detectedSrcTag;
     QString m_detectedDstTag;
     TranslationResult m_currentResult;
@@ -100,5 +104,7 @@ private:
     bool m_isPinned = false;
     bool m_isDragging = false;
     QPoint m_dragOffset;
+    int m_lastTranslationHeight = -1;
     int m_lastScrollHeight = -1;
+    int m_lastCardHeight = -1;
 };

@@ -198,6 +198,9 @@ public:
         if (style == QStringLiteral("written")) {
             return QStringLiteral("书面语 (正式严谨)");
         }
+        if (style == QStringLiteral("social")) {
+            return QStringLiteral("社媒 (X/TikTok/YouTube 母语风)");
+        }
         return QStringLiteral("标准 (默认)");
     }
 
@@ -207,6 +210,9 @@ public:
         }
         if (style == QStringLiteral("written")) {
             return QStringLiteral("书面语");
+        }
+        if (style == QStringLiteral("social")) {
+            return QStringLiteral("社媒");
         }
         return QStringLiteral("标准");
     }
